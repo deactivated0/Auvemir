@@ -493,6 +493,7 @@ struct Worker {
     offset: usize,
     query: String,
     search_kind: Option<MediaKind>,
+    recommendations_view: bool,
     facet_filter: Option<(MediaKind, String, String)>,
     facet_browse: Option<(MediaKind, String)>,
     indexing_facets: bool,
@@ -947,6 +948,7 @@ impl Worker {
             offset: 0,
             query: String::new(),
             search_kind: None,
+            recommendations_view: false,
             facet_filter: None,
             facet_browse: None,
             indexing_facets: false,
@@ -1405,6 +1407,7 @@ impl Worker {
                 })?;
                 self.page = p;
                 self.search_kind = None;
+                self.recommendations_view = false;
                 self.facet_filter = None;
                 self.facet_browse = None;
                 self.offset = 0;
@@ -1630,6 +1633,7 @@ impl Worker {
             }
             Command::Search(query, page) => {
                 self.query = query.clone();
+                self.recommendations_view = false;
                 self.facet_filter = None;
                 self.facet_browse = None;
                 self.offset = 0;
@@ -2861,6 +2865,7 @@ impl Worker {
                     | "browse-genres"
                     | "browse-composers"
                     | "browse-years"
+                    | "browse-decades"
                     | "page-next"
                     | "page-prev"
             )
@@ -3047,10 +3052,20 @@ impl Worker {
                 self.collections.clear();
                 self.status = "Downloaded audio is ready for offline listening.".into();
             }
+            "recommendations" => {
+                self.page = 9;
+                self.offset = 0;
+                self.query.clear();
+                self.facet_filter = None;
+                self.facet_browse = None;
+                self.recommendations_view = true;
+                self.collections.clear();
+                self.refresh()?;
+                self.status = "Recommendations from your listening history and favorites.".into();
+            }
             "your-mix" => {
-                self.view = self.db.media(Some(MediaKind::LocalMusic), "", 0, false)?;
+                self.view = self.db.recommendations(0)?;
                 self.queue.replace(self.view.clone(), 0);
-                self.queue.shuffle(rand::random());
                 self.page = 8;
                 self.refresh()?;
                 self.begin_play(Some(0))?;
@@ -3119,9 +3134,12 @@ impl Worker {
                     "books" => Some(MediaKind::Audiobook),
                     "podcasts" => Some(MediaKind::Podcast),
                     "radio" => Some(MediaKind::Radio),
+                    "ambient" => Some(MediaKind::Ambient),
+                    "recordings" => Some(MediaKind::Recording),
                     _ => bail!("Unknown search category"),
                 };
                 self.page = 9;
+                self.recommendations_view = false;
                 self.offset = 0;
                 self.facet_filter = None;
                 self.facet_browse = None;
@@ -3129,7 +3147,7 @@ impl Worker {
                 self.refresh()?;
                 self.status = "Search filter updated.".into();
             }
-            "browse-genres" | "browse-composers" | "browse-years" => {
+            "browse-genres" | "browse-composers" | "browse-years" | "browse-decades" => {
                 let kind = if self.page == 3 {
                     MediaKind::Audiobook
                 } else {
@@ -3138,6 +3156,7 @@ impl Worker {
                 let field = match a {
                     "browse-genres" => "genre",
                     "browse-composers" => "composer",
+                    "browse-decades" => "decade",
                     _ => "year",
                 };
                 self.show_facets(kind, field)?;
@@ -4179,6 +4198,10 @@ impl Worker {
             }
         } else if self.page == 11 {
             vec![]
+        } else if self.page == 9 && self.recommendations_view {
+            self.db.recommendations(self.offset)?
+        } else if self.page == 9 && !self.query.trim().is_empty() {
+            self.db.search_ranked(self.search_kind, &self.query, self.offset)?
         } else if let Some((kind, field, value)) = &self.facet_filter {
             self.db.facet_items(*kind, field, value, self.offset)?
         } else {

@@ -38,6 +38,14 @@ fn metadata_groups_and_literal_search_are_scoped_and_persistent() {
             MediaSort::Title
         )
         .unwrap(),
+        vec![music.clone()]
+    );
+    assert_eq!(
+        db.facet_groups(MediaKind::LocalMusic, "decade").unwrap(),
+        vec![("1990".into(), 1)]
+    );
+    assert_eq!(
+        db.search_ranked(Some(MediaKind::LocalMusic), "jaz", 0).unwrap(),
         vec![music]
     );
     assert!(

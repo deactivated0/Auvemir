@@ -445,6 +445,7 @@ export component MainWindow inherits Window {
                         QuickCard { symbol: "↓"; text: "Downloaded"; triggered => {root.action("downloads");} }
                         QuickCard { symbol: "◷"; text: "Recently Played"; triggered => {root.navigate(0);} }
                         QuickCard { symbol: "♬"; text: "Your Mix"; triggered => {root.action("your-mix");} }
+                        QuickCard { symbol: "✦"; text: "For you"; triggered => {root.navigate(9);root.action("recommendations");} }
                     }
                     if root.page == 1 || root.page == 7 || root.page == 6: VerticalLayout { spacing: 10px;
                         HorizontalLayout { spacing: 8px;
@@ -462,6 +463,7 @@ export component MainWindow inherits Window {
                         Action { text: "Genres"; triggered => {root.action("browse-genres");} }
                         Action { text: "Composers"; triggered => {root.action("browse-composers");} }
                         Action { text: "Years"; triggered => {root.action("browse-years");} }
+                        Action { text: "Decades"; triggered => {root.action("browse-decades");} }
                         Rectangle {}
                     }
                     if root.page == 2: HorizontalLayout {
@@ -491,6 +493,7 @@ export component MainWindow inherits Window {
                         Action { text: "Genres"; triggered => {root.action("browse-genres");} }
                         Action { text: "Authors"; triggered => {root.action("authors");} }
                         Action { text: "Years"; triggered => {root.action("browse-years");} }
+                        Action { text: "Decades"; triggered => {root.action("browse-decades");} }
                         Rectangle {}
                     }
                     if root.page == 3 && root.audiobook-section == 1: VerticalLayout { spacing: 10px;
@@ -556,6 +559,12 @@ export component MainWindow inherits Window {
                         Action { text: "Books"; triggered => {root.action("search-kind:books");} }
                         Action { text: "Shows"; triggered => {root.action("search-kind:podcasts");} }
                         Action { text: "Radio"; triggered => {root.action("search-kind:radio");} }
+                    }
+                    if root.page == 9: HorizontalLayout { spacing: 6px;
+                        Action { text: "Ambient"; triggered => {root.action("search-kind:ambient");} }
+                        Action { text: "Recordings"; triggered => {root.action("search-kind:recordings");} }
+                        Action { text: "For you"; triggered => {root.action("recommendations");} }
+                        Rectangle {}
                     }
                     if root.page == 5 || root.page == 9: HorizontalLayout {
                         spacing: 10px;

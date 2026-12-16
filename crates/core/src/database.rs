@@ -16,7 +16,7 @@ impl Store {
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
         )?;
         let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 6 {
+        if version > 7 {
             bail!("Database was created by a newer Auvemir version");
         }
         if version == 0 {
@@ -36,6 +36,9 @@ impl Store {
         }
         if version < 6 {
             conn.execute_batch(include_str!("migration6.sql"))?;
+        }
+        if version < 7 {
+            conn.execute_batch(include_str!("migration7.sql"))?;
         }
         // Keep Lamport revision allocation logarithmic as the sync log grows.
         conn.execute_batch(
@@ -119,8 +122,8 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn facet_groups(&self, kind: MediaKind, field: &str) -> Result<Vec<(String, u64)>> {
-        let field = facet_column(field)?;
-        let mut q = self.conn.prepare(&format!("SELECT CAST(f.{field} AS TEXT),COUNT(*) FROM media_facets f JOIN media m ON m.id=f.media_id WHERE m.kind=?1 AND f.{field} IS NOT NULL AND CAST(f.{field} AS TEXT)<>'' GROUP BY f.{field} COLLATE NOCASE ORDER BY f.{field} COLLATE NOCASE LIMIT 500"))?;
+        let field = facet_expression(field)?;
+        let mut q = self.conn.prepare(&format!("SELECT CAST({field} AS TEXT),COUNT(*) FROM media_facets f JOIN media m ON m.id=f.media_id WHERE m.kind=?1 AND {field} IS NOT NULL AND CAST({field} AS TEXT)<>'' GROUP BY {field} COLLATE NOCASE ORDER BY {field} COLLATE NOCASE LIMIT 500"))?;
         Ok(q.query_map([kind.as_str()], |r| {
             Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))
         })?
@@ -133,10 +136,57 @@ impl Store {
         value: &str,
         offset: usize,
     ) -> Result<Vec<Media>> {
-        let field = facet_column(field)?;
-        let mut q = self.conn.prepare(&format!("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN media_facets f ON f.media_id=m.id WHERE m.kind=?1 AND CAST(f.{field} AS TEXT)=?2 COLLATE NOCASE ORDER BY m.album COLLATE NOCASE,m.track_number,m.id LIMIT 100 OFFSET ?3"))?;
+        let field = facet_expression(field)?;
+        let mut q = self.conn.prepare(&format!("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN media_facets f ON f.media_id=m.id WHERE m.kind=?1 AND CAST({field} AS TEXT)=?2 COLLATE NOCASE ORDER BY m.album COLLATE NOCASE,m.track_number,m.id LIMIT 100 OFFSET ?3"))?;
         Ok(q.query_map(
             params![kind.as_str(), value, sql_int(offset as u64)?],
+            decode_media,
+        )?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    /// Rank local music using listening history and favorites.
+    pub fn recommendations(&self, offset: usize) -> Result<Vec<Media>> {
+        let mut q = self.conn.prepare_cached(
+            "WITH affinity AS (
+                SELECT m.artist,COUNT(*) AS plays FROM history h
+                JOIN media m ON m.id=h.media_id WHERE m.kind='local_music'
+                GROUP BY m.artist COLLATE NOCASE
+            ), recent AS (
+                SELECT media_id,MAX(played_at) AS last_played FROM history GROUP BY media_id
+            )
+            SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number
+            FROM media m LEFT JOIN affinity a ON a.artist=m.artist COLLATE NOCASE
+            LEFT JOIN recent r ON r.media_id=m.id WHERE m.kind='local_music'
+            ORDER BY (min(coalesce(a.plays,0),20) + m.favorite*5) DESC,
+                (r.last_played IS NULL) DESC, coalesce(r.last_played,0), m.id
+            LIMIT 100 OFFSET ?1"
+        )?;
+        Ok(q.query_map([sql_int(offset as u64)?], decode_media)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    /// Rank word-prefix matches using the local full-text index.
+    /// Punctuation-only searches retain the literal substring behavior.
+    pub fn search_ranked(
+        &self,
+        kind: Option<MediaKind>,
+        search: &str,
+        offset: usize,
+    ) -> Result<Vec<Media>> {
+        let terms = search.split_whitespace().collect::<Vec<_>>();
+        if terms.is_empty()
+            || terms.len() > 16
+            || terms.iter().any(|term| !term.chars().all(char::is_alphanumeric))
+        {
+            return self.media_sorted(kind, search, offset, false, MediaSort::Title);
+        }
+        let expression = terms
+            .iter()
+            .map(|term| format!("\"{term}\"*"))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let mut q = self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media_search JOIN media m ON m.rowid=media_search.rowid WHERE media_search MATCH ?1 AND (?2 IS NULL OR m.kind=?2) ORDER BY bm25(media_search,6.0,3.0,2.0,1.0,1.0,1.0),m.id LIMIT 100 OFFSET ?3")?;
+        Ok(q.query_map(
+            params![expression, kind.map(|k| k.as_str()), sql_int(offset as u64)?],
             decode_media,
         )?
         .collect::<rusqlite::Result<_>>()?)
@@ -610,6 +660,16 @@ fn sql_int(n: u64) -> Result<i64> {
     Ok(i64::try_from(n)?)
 }
 
+fn facet_expression(field: &str) -> Result<&'static str> {
+    match field {
+        "genre" => Ok("f.genre"),
+        "composer" => Ok("f.composer"),
+        "year" => Ok("f.year"),
+        "decade" => Ok("(f.year / 10 * 10)"),
+        _ => bail!("Unknown metadata field"),
+    }
+}
+
 #[cfg(test)]
 mod performance_regression_tests {
     use super::*;
@@ -696,11 +756,3 @@ mod performance_regression_tests {
     }
 }
 
-fn facet_column(field: &str) -> Result<&'static str> {
-    match field {
-        "genre" => Ok("genre"),
-        "composer" => Ok("composer"),
-        "year" => Ok("year"),
-        _ => bail!("Unknown metadata field"),
-    }
-}
