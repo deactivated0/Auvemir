@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
     branches: [Main]
-    paths: ['Cargo.toml']
+    paths: ['Cargo.toml', 'platforms/web/Cargo.toml', 'packaging/build_android.py', '.github/workflows/release.yml']
 permissions:
   contents: read
 jobs:

@@ -9,6 +9,8 @@ import shutil
 import struct
 import subprocess
 import urllib.request
+import urllib.error
+import time
 import zipfile
 from source_identity import source_digest
 
@@ -26,10 +28,30 @@ def run(args, env=None):
     subprocess.run([str(x) for x in args], cwd=ROOT, env=env, check=True)
 
 def download(url, path, digest):
-    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-        urllib.request.urlretrieve(url, path)
-    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-        raise RuntimeError("Android helper checksum mismatch")
+    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+        return
+    urls = [url]
+    maven = "https://repo.maven.apache.org/maven2/"
+    if url.startswith(maven):
+        urls.append("https://maven-central.storage-download.googleapis.com/maven2/" + url[len(maven):])
+    last_error = None
+    for attempt in range(4):
+        for source in urls:
+            try:
+                request = urllib.request.Request(source, headers={"User-Agent": "Auvemir-Android-Builder/0.3"})
+                with urllib.request.urlopen(request, timeout=45) as response:
+                    data = response.read(32 * 1024 * 1024 + 1)
+                if len(data) > 32 * 1024 * 1024:
+                    raise RuntimeError("Android helper exceeds size limit")
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise RuntimeError("Android helper checksum mismatch")
+                path.write_bytes(data)
+                return
+            except (urllib.error.URLError, TimeoutError, OSError) as error:
+                last_error = error
+        if attempt < 3:
+            time.sleep(2 ** attempt)
+    raise RuntimeError(f"Could not download Android helper: {last_error}") from last_error
 
 def verify_elf_alignment(path, min_align=16384):
     with path.open('rb') as source:
