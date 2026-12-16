@@ -4201,7 +4201,8 @@ impl Worker {
         } else if self.page == 9 && self.recommendations_view {
             self.db.recommendations(self.offset)?
         } else if self.page == 9 && !self.query.trim().is_empty() {
-            self.db.search_ranked(self.search_kind, &self.query, self.offset)?
+            self.db
+                .search_ranked(self.search_kind, &self.query, self.offset)?
         } else if let Some((kind, field, value)) = &self.facet_filter {
             self.db.facet_items(*kind, field, value, self.offset)?
         } else {

@@ -175,7 +175,9 @@ impl Store {
         let terms = search.split_whitespace().collect::<Vec<_>>();
         if terms.is_empty()
             || terms.len() > 16
-            || terms.iter().any(|term| !term.chars().all(char::is_alphanumeric))
+            || terms
+                .iter()
+                .any(|term| !term.chars().all(char::is_alphanumeric))
         {
             return self.media_sorted(kind, search, offset, false, MediaSort::Title);
         }
@@ -186,7 +188,11 @@ impl Store {
             .join(" AND ");
         let mut q = self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media_search JOIN media m ON m.rowid=media_search.rowid WHERE media_search MATCH ?1 AND (?2 IS NULL OR m.kind=?2) ORDER BY bm25(media_search,6.0,3.0,2.0,1.0,1.0,1.0),m.id LIMIT 100 OFFSET ?3")?;
         Ok(q.query_map(
-            params![expression, kind.map(|k| k.as_str()), sql_int(offset as u64)?],
+            params![
+                expression,
+                kind.map(|k| k.as_str()),
+                sql_int(offset as u64)?
+            ],
             decode_media,
         )?
         .collect::<rusqlite::Result<_>>()?)
@@ -755,4 +761,3 @@ mod performance_regression_tests {
         assert!(detail.contains("sync_records_counter"), "{detail}");
     }
 }
-

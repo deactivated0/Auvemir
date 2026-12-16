@@ -45,7 +45,8 @@ fn metadata_groups_and_literal_search_are_scoped_and_persistent() {
         vec![("1990".into(), 1)]
     );
     assert_eq!(
-        db.search_ranked(Some(MediaKind::LocalMusic), "jaz", 0).unwrap(),
+        db.search_ranked(Some(MediaKind::LocalMusic), "jaz", 0)
+            .unwrap(),
         vec![music]
     );
     assert!(

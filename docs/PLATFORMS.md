@@ -11,6 +11,7 @@ Current verification and remaining release work are recorded in [TRANSFORMATION.
 | macOS Intel/ARM64 | Native sources and app ZIP/DMG scripts; public macOS ARM64 quality CI passed for the final application source | Current-source Intel release build, physical Core Audio/Keychain/microphone/media controls, signing/notarization |
 | Android ARM64/ARMv7/x86_64 | Java host, native audio worker, foreground service, secure storage and APK signature/alignment checks | Current-source native build, lifecycle/touch/audio/storage/route checks on devices |
 | iOS device/simulator | Swift host, Rust sources, Keychain, AirPlay/CarPlay integration and build scripts | Current-source Apple SDK build, provisioning, installation and physical AVAudioSession/Files/Keychain/AirPlay/CarPlay checks |
+| Web | Separate Slint WebAssembly target with browser audio, local file selection, direct URLs, queue and search | Browser interaction and WebGL validation; native integrations and persistence remain unavailable |
 | Flatpak | Verified-binary packager and installed-runtime checks in source | Actual current-source builder/runtime execution; no Flathub publication claimed |
 
 Linux packages built on Ubuntu 24.04 require glibc 2.39+. AppImage scripts bundle selected replaceable native libraries, excluding glibc, graphics drivers and session services. Flatpak targets the Freedesktop runtime and reuses a hash-verified native executable.
