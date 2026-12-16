@@ -22,6 +22,7 @@ fn scan_batch_is_atomic_and_preserves_favorites() {
     let mut scan = Scanned {
         items: vec![updated],
         fingerprints: vec![(item.location.clone(), 12, u64::MAX)],
+        facets: vec![],
         errors: vec![],
     };
     assert!(db.save_scan(&scan).is_err());

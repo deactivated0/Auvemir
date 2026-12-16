@@ -67,12 +67,18 @@ pub async fn prepare_config(
             let decoder:Box<dyn Source+Send>=if header.starts_with(b"OggS") && header.windows(8).take(128).any(|s|s==b"OpusHead") {
                 Box::new(crate::opus_audio::OpusAudio::open(reader)?)
             }else{Box::new(Decoder::builder().with_data(reader).with_seekable(false).build().context("Stream codec is unsupported or the URL is a playlist rather than audio")?)};
-            {let mut p=buffer(decoder,0,false,settings)?;if p.duration_ms==0{p.duration_ms=media.duration_ms;}Ok(p)}
+            {let mut p=buffer(decoder,0,false,settings,1.)?;if p.duration_ms==0{p.duration_ms=media.duration_ms;}Ok(p)}
         }).await?
     } else {
         tokio::task::spawn_blocking(move || {
-            let decoder = decode_file(std::path::Path::new(&media.location))?;
-            let mut prepared = buffer(decoder, offset_ms, looping, settings)?;
+            let path = std::path::Path::new(&media.location);
+            let gain = if media.kind == auvemir_core::model::MediaKind::LocalMusic {
+                auvemir_core::library::replay_gain(path).unwrap_or(1.)
+            } else {
+                1.
+            };
+            let decoder = decode_file(path)?;
+            let mut prepared = buffer(decoder, offset_ms, looping, settings, gain)?;
             if prepared.duration_ms == 0 {
                 prepared.duration_ms = media.duration_ms;
             }
@@ -87,6 +93,7 @@ fn buffer(
     offset_ms: u64,
     looping: bool,
     settings: Arc<crate::dsp::Settings>,
+    replay_gain: f32,
 ) -> Result<Prepared> {
     let channels = decoder.channels();
     let rate = decoder.sample_rate();
@@ -127,6 +134,11 @@ fn buffer(
                         finished = true;
                         processor.flush();
                     } else {
+                        if replay_gain != 1. && worker_settings.replay_gain.load(Ordering::Relaxed) {
+                            for sample in &mut input {
+                                *sample = (*sample * replay_gain).clamp(-1., 1.);
+                            }
+                        }
                         processor.process(&mut input, &worker_settings);
                     }
                 }

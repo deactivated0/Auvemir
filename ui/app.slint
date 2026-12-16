@@ -176,6 +176,24 @@ component Cover inherits Rectangle {
     if root.kind != "radio" && root.kind != "audiobook" && root.kind != "podcast": Image { source: @image-url("icons/music.svg"); colorize: Design.muted; width: 28px; height: 28px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; }
     if root.artwork.width > 0: Image { source: root.artwork; image-fit: cover; width: parent.width; height: parent.height; }
 }
+component ArtworkTile inherits Rectangle {
+    in property <TrackRow> track;
+    callback triggered();
+    min-width: 0px; horizontal-stretch: 1; height: 154px;
+    border-radius: 12px;
+    background: focus.has-focus || touch.has-hover ? Design.hover : Design.surface;
+    animate background { duration: Design.reduced ? 0ms : 160ms; easing: ease-out; }
+    Cover {
+        x: 8px; y: 8px; width: parent.width - 16px; height: 88px;
+        title: root.track.title; kind: root.track.kind; artwork: root.track.artwork;
+    }
+    Text { x: 10px; y: 103px; width: parent.width - 20px; height: 20px; text: root.track.title; color: Design.text; font-weight: 600; overflow: elide; }
+    Text { x: 10px; y: 126px; width: parent.width - 20px; height: 18px; text: root.track.artist; color: Design.muted; font-size: 12px; overflow: elide; }
+    accessible-role: button; accessible-label: root.track.title + " by " + root.track.artist;
+    accessible-action-default => { root.triggered(); }
+    focus := FocusScope { key-pressed(event) => {if(event.text == "\n" || event.text == " "){root.triggered();return accept;}return reject;} }
+    touch := TouchArea { clicked => {focus.focus();root.triggered();} }
+}
 component QuickCard inherits Rectangle {
     in property <string> symbol;
     in property <string> text;
@@ -200,6 +218,7 @@ export component MainWindow inherits Window {
     in property <int> theme-index: 0;
     in property <bool> reduced-motion: false;
     in property <bool> force-reduced-motion: false;
+    in property <bool> replay-gain: false;
     in property <bool> loading: false;
     in property <bool> scanning: false;
     in property <bool> home-recent: false;
@@ -439,6 +458,12 @@ export component MainWindow inherits Window {
                         }
                     }
                     if root.page == 1: HorizontalLayout { spacing: 10px; Action { text: "Tracks"; triggered => {root.navigate(1);} } Action { text: "Albums"; triggered => {root.action("albums");} } Action { text: "Artists"; triggered => {root.action("artists");} } Rectangle {} }
+                    if root.page == 1: HorizontalLayout { spacing: 10px;
+                        Action { text: "Genres"; triggered => {root.action("browse-genres");} }
+                        Action { text: "Composers"; triggered => {root.action("browse-composers");} }
+                        Action { text: "Years"; triggered => {root.action("browse-years");} }
+                        Rectangle {}
+                    }
                     if root.page == 2: HorizontalLayout {
                         spacing: 10px;
                         Action { text: "Trending"; triggered => {root.action("online-trending");} }
@@ -460,6 +485,12 @@ export component MainWindow inherits Window {
                         Action { text: "Online"; selected: root.audiobook-section == 0; triggered => {root.audiobook-section = 0; root.action("books-top");} }
                         Action { text: "Genres"; selected: root.audiobook-section == 0 && root.collections.length > 0; triggered => {root.audiobook-section = 0; root.action("books-genres");} }
                         Action { text: "Local files"; selected: root.audiobook-section == 1; triggered => {root.audiobook-section = 1; root.action("books-local");} }
+                        Rectangle {}
+                    }
+                    if root.page == 3 && root.audiobook-section == 1: HorizontalLayout { spacing: 10px;
+                        Action { text: "Genres"; triggered => {root.action("browse-genres");} }
+                        Action { text: "Authors"; triggered => {root.action("authors");} }
+                        Action { text: "Years"; triggered => {root.action("browse-years");} }
                         Rectangle {}
                     }
                     if root.page == 3 && root.audiobook-section == 1: VerticalLayout { spacing: 10px;
@@ -492,7 +523,7 @@ export component MainWindow inherits Window {
                     }
                     if root.page == 4: HorizontalLayout {
                         spacing: 10px;
-                        Action { text: "Popular"; triggered => {root.action("podcasts-top");} }
+                        Action { text: "US chart"; triggered => {root.action("podcasts-top");} }
                         Action { text: "Genres"; triggered => {root.action("podcasts-genres");} }
                         Rectangle {}
                     }
@@ -514,9 +545,17 @@ export component MainWindow inherits Window {
                     if root.page == 5: HorizontalLayout {
                         spacing: 10px;
                         Action { text: "Top stations"; triggered => {root.action("radio-top");} }
+                        Action { text: "Trending"; triggered => {root.action("radio-trending");} }
                         Action { text: "Countries"; triggered => {root.action("radio-countries");} }
                         Action { text: "Genres"; triggered => {root.action("radio-genres");} }
                         Rectangle {}
+                    }
+                    if root.page == 9: HorizontalLayout { spacing: 6px;
+                        Action { text: "All"; triggered => {root.action("search-kind:all");} }
+                        Action { text: "Music"; triggered => {root.action("search-kind:music");} }
+                        Action { text: "Books"; triggered => {root.action("search-kind:books");} }
+                        Action { text: "Shows"; triggered => {root.action("search-kind:podcasts");} }
+                        Action { text: "Radio"; triggered => {root.action("search-kind:radio");} }
                     }
                     if root.page == 5 || root.page == 9: HorizontalLayout {
                         spacing: 10px;
@@ -549,6 +588,11 @@ export component MainWindow inherits Window {
                         Text { text: "Playback"; color: Design.text; font-size: 18px; font-weight: 700; }
                         HorizontalLayout { Text { text: "Playback speed"; color: Design.muted; vertical-alignment: center; } Slider { label: "Playback speed"; enabled: !root.casting; minimum: 0.5; maximum: 2; value <=> root.speed; changed => {root.set-speed(self.value);} } Text { text: round(root.speed * 100)/100 + "×"; color: Design.text; width: 44px; vertical-alignment: center; } }
                         Text { text: "Playback speed preserves pitch."; color: Design.muted; }
+                        HorizontalLayout { spacing: 8px;
+                            Action { text: root.replay-gain ? "ReplayGain on" : "ReplayGain off"; selected: root.replay-gain; triggered => {root.preference("replay-gain", !root.replay-gain);} }
+                            Rectangle {}
+                        }
+                        Text { text: "Use embedded track gain for local music when available."; color: Design.muted; wrap: word-wrap; }
                         Text { text: "Equalizer"; color: Design.text; font-size: 18px; font-weight: 700; }
                         for band[index] in root.eq-bands: HorizontalLayout { Text { text: band.name; width: 70px; color: Design.muted; vertical-alignment: center; } Slider { label: band.name + " equalizer gain"; enabled: !root.casting; minimum: -12; maximum: 12; value: band.gain; changed => {root.set-eq(index,self.value);} } Text { text: round(band.gain*10)/10 + " dB"; color: Design.muted; width: 60px; vertical-alignment: center; } }
                         Action { text: "Reset equalizer"; triggered => {root.action("eq-reset");} }
@@ -655,7 +699,7 @@ export component MainWindow inherits Window {
                         }
                         Text { text: "Offline by default"; color: Design.text; font-size: 18px; font-weight: 700; }
                         Text { text: "No telemetry. Connections are optional. Enabled scrobblers send listening metadata and retry offline listens; secrets use your operating system's secure storage."; color: Design.muted; wrap: word-wrap; }
-                        Text { text: "Auvemir 0.2.0 · GPL-3.0"; color: Design.subtle; }
+                        Text { text: "Auvemir 0.3.0 · GPL-3.0"; color: Design.subtle; }
                     }
                     if root.collections.length > 0: VerticalLayout {
                         spacing: 8px;
@@ -704,6 +748,17 @@ export component MainWindow inherits Window {
                                       "Import audio, add a feed, or browse a catalog to begin.";
                                 color: Design.muted; wrap: word-wrap; horizontal-alignment: center;
                             }
+                        }
+                    }
+                    if root.page == 0 && root.tracks.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Text { text: root.home-recent ? "Recently played highlights" : "Explore your music"; color: Design.text; font-size: 19px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            if root.tracks.length > 0: ArtworkTile { track: root.tracks[0]; triggered => {root.play-track(root.tracks[0].id);} }
+                            if root.tracks.length > 1: ArtworkTile { track: root.tracks[1]; triggered => {root.play-track(root.tracks[1].id);} }
+                            if !root.mobile && root.tracks.length > 2: ArtworkTile { track: root.tracks[2]; triggered => {root.play-track(root.tracks[2].id);} }
+                            if !root.mobile && root.tracks.length > 3: ArtworkTile { track: root.tracks[3]; triggered => {root.play-track(root.tracks[3].id);} }
                         }
                     }
                     if root.tracks.length > 0: VerticalLayout {

@@ -16,7 +16,7 @@ impl Store {
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
         )?;
         let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 5 {
+        if version > 6 {
             bail!("Database was created by a newer Auvemir version");
         }
         if version == 0 {
@@ -33,6 +33,9 @@ impl Store {
         }
         if version < 5 {
             conn.execute_batch(include_str!("migration5.sql"))?;
+        }
+        if version < 6 {
+            conn.execute_batch(include_str!("migration6.sql"))?;
         }
         // Keep Lamport revision allocation logarithmic as the sync log grows.
         conn.execute_batch(
@@ -73,6 +76,7 @@ impl Store {
     pub fn save_scan(&mut self, scan: &crate::library::Scanned) -> Result<()> {
         let tx = self.conn.transaction()?;
         Self::write_media(&tx, &scan.items)?;
+        Self::write_facets(&tx, &scan.facets)?;
         {
             let mut q = tx.prepare_cached("INSERT INTO files(path,size,modified) VALUES(?1,?2,?3) ON CONFLICT(path) DO UPDATE SET size=excluded.size,modified=excluded.modified")?;
             for (path, size, modified) in &scan.fingerprints {
@@ -81,6 +85,47 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+    fn write_facets(conn: &Connection, facets: &[(String, crate::library::Facets)]) -> Result<()> {
+        let mut q = conn.prepare_cached("INSERT INTO media_facets(media_id,genre,composer,year) VALUES(?1,?2,?3,?4) ON CONFLICT(media_id) DO UPDATE SET genre=excluded.genre,composer=excluded.composer,year=excluded.year")?;
+        for (id, f) in facets {
+            q.execute(params![id, f.genre.trim(), f.composer.trim(), f.year])?;
+        }
+        Ok(())
+    }
+    pub fn save_facets(&mut self, facets: &[(String, crate::library::Facets)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        Self::write_facets(&tx, facets)?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn save_missing_facets(&mut self, facets: &[(String, crate::library::Facets)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let mut q = tx.prepare_cached("INSERT OR IGNORE INTO media_facets(media_id,genre,composer,year) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM media WHERE id=?1)")?;
+        for (id, f) in facets {
+            q.execute(params![id, f.genre.trim(), f.composer.trim(), f.year])?;
+        }
+        drop(q);
+        tx.commit()?;
+        Ok(())
+    }
+    /// Keyset pagination keeps reindexing bounded for large libraries.
+    pub fn unindexed_local(&self, after: &str) -> Result<Vec<(String, String)>> {
+        let mut q = self.conn.prepare_cached("SELECT m.id,m.location FROM media m LEFT JOIN media_facets f ON f.media_id=m.id WHERE m.provider='local' AND m.id>?1 AND f.media_id IS NULL ORDER BY m.id LIMIT 100")?;
+        Ok(q.query_map([after], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn facet_groups(&self, kind: MediaKind, field: &str) -> Result<Vec<(String, u64)>> {
+        let field = facet_column(field)?;
+        let mut q = self.conn.prepare(&format!("SELECT CAST(f.{field} AS TEXT),COUNT(*) FROM media_facets f JOIN media m ON m.id=f.media_id WHERE m.kind=?1 AND f.{field} IS NOT NULL AND CAST(f.{field} AS TEXT)<>'' GROUP BY f.{field} COLLATE NOCASE ORDER BY f.{field} COLLATE NOCASE LIMIT 500"))?;
+        Ok(q.query_map([kind.as_str()], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn facet_items(&self, kind: MediaKind, field: &str, value: &str, offset: usize) -> Result<Vec<Media>> {
+        let field = facet_column(field)?;
+        let mut q = self.conn.prepare(&format!("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN media_facets f ON f.media_id=m.id WHERE m.kind=?1 AND CAST(f.{field} AS TEXT)=?2 COLLATE NOCASE ORDER BY m.album COLLATE NOCASE,m.track_number,m.id LIMIT 100 OFFSET ?3"))?;
+        Ok(q.query_map(params![kind.as_str(), value, sql_int(offset as u64)?], decode_media)?
+            .collect::<rusqlite::Result<_>>()?)
     }
     pub fn media(
         &self,
@@ -108,7 +153,7 @@ impl Store {
                 .replace('_', "\\_")
         );
         let sql = format!(
-            "SELECT id,kind,title,artist,album,location,duration_ms,artwork,favorite,provider,group_id,track_number FROM media WHERE (?1 IS NULL OR kind=?1) AND (?2=0 OR favorite=1) AND (title LIKE ?3 ESCAPE '\\' OR artist LIKE ?3 ESCAPE '\\' OR album LIKE ?3 ESCAPE '\\') ORDER BY {} LIMIT 100 OFFSET ?4",
+            "SELECT id,kind,title,artist,album,location,duration_ms,artwork,favorite,provider,group_id,track_number FROM media WHERE (?1 IS NULL OR kind=?1) AND (?2=0 OR favorite=1) AND (title LIKE ?3 ESCAPE '\\' OR artist LIKE ?3 ESCAPE '\\' OR album LIKE ?3 ESCAPE '\\' OR EXISTS (SELECT 1 FROM media_facets f WHERE f.media_id=media.id AND (f.genre LIKE ?3 ESCAPE '\\' OR f.composer LIKE ?3 ESCAPE '\\' OR CAST(f.year AS TEXT) LIKE ?3 ESCAPE '\\'))) ORDER BY {} LIMIT 100 OFFSET ?4",
             sort.order_by()
         );
         let mut q = self.conn.prepare_cached(&sql)?;
@@ -634,5 +679,14 @@ mod performance_regression_tests {
             )
             .unwrap();
         assert!(detail.contains("sync_records_counter"), "{detail}");
+    }
+}
+
+fn facet_column(field: &str) -> Result<&'static str> {
+    match field {
+        "genre" => Ok("genre"),
+        "composer" => Ok("composer"),
+        "year" => Ok("year"),
+        _ => bail!("Unknown metadata field"),
     }
 }

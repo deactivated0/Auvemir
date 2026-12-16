@@ -1,16 +1,18 @@
 //! Playback processing lives on the decoder producer, never on the device callback.
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 pub const FREQUENCIES: [f32; 10] = [
     31., 62., 125., 250., 500., 1000., 2000., 4000., 8000., 16000.,
 ];
 pub struct Settings {
     pub tempo: AtomicU32,
+    pub replay_gain: AtomicBool,
     pub gains: [AtomicU32; 10],
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             tempo: AtomicU32::new(1f32.to_bits()),
+            replay_gain: AtomicBool::new(false),
             gains: std::array::from_fn(|_| AtomicU32::new(0f32.to_bits())),
         }
     }

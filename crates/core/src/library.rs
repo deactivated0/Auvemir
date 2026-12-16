@@ -11,9 +11,17 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facets {
+    pub genre: String,
+    pub composer: String,
+    pub year: Option<u32>,
+}
+
 pub struct Scanned {
     pub items: Vec<Media>,
     pub fingerprints: Vec<(String, u64, u64)>,
+    pub facets: Vec<(String, Facets)>,
     pub errors: Vec<String>,
 }
 
@@ -27,11 +35,13 @@ pub fn scan(
     let mut all = Scanned {
         items: vec![],
         fingerprints: vec![],
+        facets: vec![],
         errors: vec![],
     };
     scan_batched(root, kind, known, cancel, None, |batch| {
         all.items.extend(batch.items);
         all.fingerprints.extend(batch.fingerprints);
+        all.facets.extend(batch.facets);
         all.errors.extend(batch.errors);
         Ok(())
     })?;
@@ -49,6 +59,7 @@ pub fn scan_batched(
     let mut result = Scanned {
         items: vec![],
         fingerprints: vec![],
+        facets: vec![],
         errors: vec![],
     };
     let entries: Box<dyn Iterator<Item = Result<PathBuf, walkdir::Error>>> = if root.is_file() {
@@ -107,7 +118,8 @@ pub fn scan_batched(
             continue;
         }
         match read_media_internal(&path, kind, artwork_dir) {
-            Ok(m) => {
+            Ok((m, facets)) => {
+                result.facets.push((m.id.clone(), facets));
                 result.items.push(m);
                 result.fingerprints.push((location, meta.len(), modified));
             }
@@ -122,6 +134,7 @@ pub fn scan_batched(
             result = Scanned {
                 items: vec![],
                 fingerprints: vec![],
+        facets: vec![],
                 errors: vec![],
             };
         }
@@ -156,7 +169,7 @@ pub fn audio_extension(path: &Path) -> bool {
     })
 }
 pub fn read_media(path: &Path, kind: MediaKind) -> Result<Media> {
-    read_media_internal(path, kind, None)
+    read_media_internal(path, kind, None).map(|(media, _)| media)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,7 +206,15 @@ pub fn embedded_chapters(path: &Path) -> Result<Vec<EmbeddedChapter>> {
         .collect())
 }
 
-fn read_media_internal(path: &Path, kind: MediaKind, artwork_dir: Option<&Path>) -> Result<Media> {
+pub fn read_media_with_facets(path: &Path, kind: MediaKind) -> Result<(Media, Facets)> {
+    read_media_internal(path, kind, None)
+}
+
+fn read_media_internal(
+    path: &Path,
+    kind: MediaKind,
+    artwork_dir: Option<&Path>,
+) -> Result<(Media, Facets)> {
     let location = path.to_str().context("File path is not UTF-8")?;
     let fallback = path
         .file_stem()
@@ -208,7 +229,9 @@ fn read_media_internal(path: &Path, kind: MediaKind, artwork_dir: Option<&Path>)
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX);
+    let mut facets = Facets::default();
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        facets = tag_facets(tag);
         m.title = tag
             .title()
             .map(|s| s.into_owned())
@@ -240,7 +263,44 @@ fn read_media_internal(path: &Path, kind: MediaKind, artwork_dir: Option<&Path>)
             .find(|p| p.is_file())
             .map(|p| p.to_string_lossy().into_owned());
     }
-    Ok(m)
+    Ok((m, facets))
+}
+
+/// Read a bounded ReplayGain track multiplier from local tags.
+pub fn replay_gain(path: &Path) -> Option<f32> {
+    let file = Probe::open(path).ok()?.guess_file_type().ok()?.read().ok()?;
+    let tag = file.primary_tag().or_else(|| file.first_tag())?;
+    let gain = tag.get_string(lofty::tag::ItemKey::ReplayGainTrackGain)?;
+    let db = gain.trim().trim_end_matches("dB").trim().parse::<f32>().ok()?;
+    if !db.is_finite() || !(-60.0..=24.0).contains(&db) {
+        return None;
+    }
+    let mut multiplier = 10f32.powf(db / 20.);
+    if let Some(peak) = tag.get_string(lofty::tag::ItemKey::ReplayGainTrackPeak)
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.)
+    {
+        multiplier = multiplier.min(1. / peak);
+    }
+    Some(multiplier)
+}
+
+fn tag_facets(tag: &lofty::tag::Tag) -> Facets {
+    let date = tag
+        .get_string(lofty::tag::ItemKey::RecordingDate)
+        .or_else(|| tag.get_string(lofty::tag::ItemKey::Year));
+    let year = date
+        .and_then(|s| s.get(..4))
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|year| (1000..=9999).contains(year));
+    Facets {
+        genre: tag.genre().map(|s| s.into_owned()).unwrap_or_default(),
+        composer: tag
+            .get_string(lofty::tag::ItemKey::Composer)
+            .unwrap_or("")
+            .to_owned(),
+        year,
+    }
 }
 
 pub fn read_m3u(path: &Path, kind: MediaKind) -> Result<Vec<Media>> {
