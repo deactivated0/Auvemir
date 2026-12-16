@@ -198,12 +198,12 @@ component QuickCard inherits Rectangle {
     in property <string> symbol;
     in property <string> text;
     callback triggered();
-    height: 92px; min-width: 0px; horizontal-stretch: 1; border-radius: 9px; background: touch.has-hover ? Design.border : Design.surface;
+    height: 76px; min-width: 0px; horizontal-stretch: 1; border-radius: 9px; background: touch.has-hover ? Design.border : Design.surface;
     accessible-role: button; accessible-label: text; accessible-action-default => {root.triggered();}
     VerticalLayout { padding: 10px; spacing: 8px; Rectangle { height: 28px;
         if root.symbol == "♥" || root.symbol == "♬": Image { source: root.symbol == "♥" ? @image-url("icons/heart.svg") : @image-url("icons/music-light.svg"); width: 24px; height: 24px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; }
         if root.symbol != "♥" && root.symbol != "♬": Text { text: root.symbol; color: Design.text; font-size: 24px; horizontal-alignment: center; }
-    } Text { text: root.text; color: Design.muted; font-size: 10px; wrap: word-wrap; horizontal-alignment: center; } }
+    } Text { text: root.text; color: Design.muted; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; } }
     touch := TouchArea { clicked => {root.triggered();} }
     FocusScope { focus-on-click: false; key-pressed(event) => {if(event.text=="\n" || event.text==" "){root.triggered();return accept;}return reject;} }
 }
@@ -417,12 +417,15 @@ export component MainWindow inherits Window {
                     padding-left: root.mobile ? 20px : 28px; padding-right: root.mobile ? 20px : 28px; padding-bottom: 24px; spacing: 16px; alignment: start;
                     ScreenHeading { title: root.heading; subtitle: root.subheading; mobile: root.mobile; }
                     if root.page == 0: Rectangle {
-                        height: root.mobile ? 120px : 136px; border-radius: 16px; background: Design.accent-soft;
+                        height: 112px; border-radius: 16px; background: Design.accent-soft;
                         HorizontalLayout { padding: root.mobile ? 18px : 26px; spacing: 20px;
                             VerticalLayout { alignment: center; spacing: 10px;
                                 
                                 Text { text: "Your library"; color: Design.text; font-size: root.mobile ? 22px : 26px; font-weight: 700; }
-                                Action { text: root.library-count > 0 ? "Open library" : "Add your music"; light: true; triggered => {if(root.library-count > 0){root.navigate(1);}else{root.action("pick-files");}} }
+                                HorizontalLayout { spacing: 8px;
+                                    Action { text: root.library-count > 0 ? "Open library" : "Add your music"; min-width: 150px; max-width: 150px; light: true; triggered => {if(root.library-count > 0){root.navigate(1);}else{root.action("pick-files");}} }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
                             }
                             if root.tracks.length > 0 && !root.mobile: Cover { title: root.tracks[0].title; kind: root.tracks[0].kind; artwork: root.tracks[0].artwork; width: 76px; height: 76px; vertical-stretch: 0; }
                         }

@@ -29,7 +29,7 @@ def main():
                     result=subprocess.run(["xdotool","search","--onlyvisible","--name","^Auvemir$"],env=env,capture_output=True,text=True)
                     return result.stdout.strip().splitlines()[-1] if result.returncode==0 else None
                 window=wait_for(window_id);input_command(env,"windowsize","--sync",window,1180,780);input_command(env,"windowfocus",window);time.sleep(.4)
-                def key(value): input_command(env,"windowfocus","--sync",window);input_command(env,"key","--clearmodifiers",value);time.sleep(.25)
+                def key(value): input_command(env,"key","--clearmodifiers",value);time.sleep(.25)
                 def click(x,y): input_command(env,"windowfocus","--sync",window);input_command(env,"mousemove","--window",window,x,y);time.sleep(.1);input_command(env,"click",1);time.sleep(.25)
                 def snapshot(path):
                     geometry=input_command(env,"getwindowgeometry","--shell",window)
