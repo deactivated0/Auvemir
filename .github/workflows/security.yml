@@ -1,0 +1,22 @@
+name: Rust security audit
+on:
+  pull_request:
+    branches: [Main]
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install 1.99.0 --profile minimal
+      - run: cargo +1.99.0 install cargo-audit --locked
+      - run: cargo +1.99.0 audit --deny warnings
+      - name: Audit browser dependencies
+        working-directory: platforms/web
+        run: |
+          cargo +1.99.0 generate-lockfile
+          cargo +1.99.0 audit --deny warnings

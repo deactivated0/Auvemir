@@ -16,6 +16,18 @@ impl Providers {
         })
     }
     pub async fn radio_search(&self, name: &str, country: &str, tag: &str) -> Result<Vec<Station>> {
+        self.radio_ordered(name, country, tag, "votes").await
+    }
+    pub async fn radio_trending(&self) -> Result<Vec<Station>> {
+        self.radio_ordered("", "", "", "clicktrend").await
+    }
+    async fn radio_ordered(
+        &self,
+        name: &str,
+        country: &str,
+        tag: &str,
+        order: &str,
+    ) -> Result<Vec<Station>> {
         let mut last = None;
         for host in [
             "de1.api.radio-browser.info",
@@ -28,7 +40,7 @@ impl Providers {
                 .query(&[
                     ("limit", "100"),
                     ("hidebroken", "true"),
-                    ("order", "votes"),
+                    ("order", order),
                     ("reverse", "true"),
                 ]);
             if !name.trim().is_empty() {
@@ -43,7 +55,8 @@ impl Providers {
             let response = req.send().await;
             match response {
                 Ok(r) if r.status().is_success() => {
-                    let raw: Vec<RadioRecord> = r.json().await?;
+                    let raw: Vec<RadioRecord> =
+                        crate::network::json_limited(r, 8 * 1024 * 1024).await?;
                     return Ok(raw
                         .into_iter()
                         .filter(|s| validate_url(&s.url_resolved, false).is_ok())
@@ -98,7 +111,8 @@ impl Providers {
                 .await;
             match response {
                 Ok(r) if r.status().is_success() => {
-                    let raw: Vec<RadioCountRecord> = r.json().await?;
+                    let raw: Vec<RadioCountRecord> =
+                        crate::network::json_limited(r, 8 * 1024 * 1024).await?;
                     return Ok(raw
                         .into_iter()
                         .filter(|c| !c.name.trim().is_empty())
@@ -133,7 +147,8 @@ impl Providers {
                 .await;
             match response {
                 Ok(r) if r.status().is_success() => {
-                    let raw: Vec<RadioCountRecord> = r.json().await?;
+                    let raw: Vec<RadioCountRecord> =
+                        crate::network::json_limited(r, 8 * 1024 * 1024).await?;
                     return Ok(raw
                         .into_iter()
                         .filter(|t| !t.name.trim().is_empty())
@@ -156,17 +171,19 @@ impl Providers {
             ("limit", "50"),
             ("coverart", "1"),
             ("sort_order", "desc"),
+            ("sort_field", "date_catalog"),
         ]);
         let s = search.trim();
         if let Some(genre_id) = s.strip_prefix("genre:") {
-            url.query_pairs_mut()
-                .append_pair("genre_id", genre_id.trim());
+            url.query_pairs_mut().append_pair("genre", genre_id.trim());
+        } else if let Some(author) = s.strip_prefix("author:") {
+            url.query_pairs_mut().append_pair("author", author.trim());
         } else if !s.is_empty() {
             url.query_pairs_mut()
                 .append_pair("title", &format!("^{}", s));
         }
         let r = self.client.get(url).send().await?.error_for_status()?;
-        let catalog: BookResponse = r.json().await?;
+        let catalog: BookResponse = crate::network::json_limited(r, 8 * 1024 * 1024).await?;
         Ok(catalog
             .books
             .into_iter()
@@ -207,6 +224,9 @@ impl Providers {
             ("entity", "podcast"),
             ("limit", "50"),
         ]);
+        if let Some(id) = podcast_genre_id(search.trim()) {
+            url.query_pairs_mut().append_pair("genreId", id);
+        }
         let data: serde_json::Value = serde_json::from_slice(
             &text_limited(&self.client, url.as_str(), 4 * 1024 * 1024).await?,
         )?;
@@ -231,6 +251,66 @@ impl Providers {
             })
             .collect())
     }
+    /// Resolve chart IDs through Apple's lookup API to obtain subscribable RSS URLs.
+    pub async fn podcast_chart(&self, country: &str) -> Result<Vec<CatalogBook>> {
+        if country.len() != 2 || !country.bytes().all(|c| c.is_ascii_lowercase()) {
+            bail!("Use a two-letter lowercase country code");
+        }
+        let chart = format!(
+            "https://rss.marketingtools.apple.com/api/v2/{country}/podcasts/top/50/podcasts.json"
+        );
+        let bytes = text_limited(&self.client, &chart, 2 * 1024 * 1024).await?;
+        let data: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let ids = data["feed"]["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["id"].as_str())
+            .take(50)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut url = url::Url::parse("https://itunes.apple.com/lookup")?;
+        url.query_pairs_mut().extend_pairs([
+            ("id", ids.join(",")),
+            ("country", country.to_owned()),
+            ("entity", "podcast".to_owned()),
+        ]);
+        let bytes = text_limited(&self.client, url.as_str(), 4 * 1024 * 1024).await?;
+        let data: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let mut by_id = std::collections::HashMap::new();
+        for row in data["results"].as_array().into_iter().flatten() {
+            let Some(id) = row["collectionId"]
+                .as_u64()
+                .or_else(|| row["trackId"].as_u64())
+            else {
+                continue;
+            };
+            let Some(feed) = row["feedUrl"].as_str() else {
+                continue;
+            };
+            if validate_url(feed, false).is_err() {
+                continue;
+            }
+            by_id.insert(
+                id.to_string(),
+                CatalogBook {
+                    id: stable_id("podcast-directory", feed),
+                    title: row["collectionName"].as_str().unwrap_or("Podcast").into(),
+                    author: row["artistName"].as_str().unwrap_or("").into(),
+                    language: "Podcast".into(),
+                    feed_url: feed.into(),
+                    cover: row["artworkUrl600"]
+                        .as_str()
+                        .or_else(|| row["artworkUrl100"].as_str())
+                        .map(str::to_owned),
+                },
+            );
+        }
+        Ok(ids.into_iter().filter_map(|id| by_id.remove(&id)).collect())
+    }
     pub async fn lyrics(&self, m: &Media) -> Result<String> {
         if m.artist.trim().is_empty() {
             bail!("Artist metadata is required for matching lyrics");
@@ -247,7 +327,7 @@ impl Providers {
             .send()
             .await?
             .error_for_status()?;
-        let r: Lyrics = r.json().await?;
+        let r: Lyrics = crate::network::json_limited(r, 8 * 1024 * 1024).await?;
         r.synced_lyrics
             .or(r.plain_lyrics)
             .ok_or_else(|| anyhow::anyhow!("No lyrics available for this recording"))
@@ -297,6 +377,27 @@ pub fn book_genres() -> &'static [(&'static str, &'static str)] {
     ]
 }
 
+fn podcast_genre_id(name: &str) -> Option<&'static str> {
+    match name {
+        "Arts" => Some("1301"),
+        "Business" => Some("1321"),
+        "Comedy" => Some("1303"),
+        "Education" => Some("1304"),
+        "Fiction" => Some("1483"),
+        "Health & Fitness" => Some("1512"),
+        "History" => Some("1487"),
+        "Kids & Family" => Some("1305"),
+        "Music" => Some("1310"),
+        "News" => Some("1489"),
+        "Science" => Some("1533"),
+        "Society & Culture" => Some("1324"),
+        "Sports" => Some("1545"),
+        "Technology" => Some("1318"),
+        "True Crime" => Some("1488"),
+        "TV & Film" => Some("1309"),
+        _ => None,
+    }
+}
 pub fn podcast_genres() -> &'static [&'static str] {
     &[
         "News",

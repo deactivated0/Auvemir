@@ -1,0 +1,112 @@
+use serde::Deserialize;
+use slint::{ComponentHandle, ModelRc, VecModel};
+use std::cell::RefCell;
+use wasm_bindgen::{closure::Closure, prelude::*};
+
+slint::include_modules!();
+
+#[wasm_bindgen(module = "/web_audio.js")]
+extern "C" {
+    fn subscribe(listener: &js_sys::Function);
+    fn pick_files();
+    fn open_url(url: &str);
+    fn play_index(index: i32);
+    fn toggle_audio();
+    fn previous_audio();
+    fn next_audio();
+    fn seek_audio(seconds: f32);
+    fn volume_audio(volume: f32);
+    fn clear_audio();
+}
+
+#[derive(Deserialize)]
+struct Track {
+    index: i32,
+    title: String,
+    source: String,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    tracks: Vec<Track>,
+    title: String,
+    status: String,
+    playing: bool,
+    position: f32,
+    duration: f32,
+}
+
+thread_local! {
+    static WINDOW: RefCell<Option<WebWindow>> = const { RefCell::new(None) };
+    static TRACKS: RefCell<Vec<Track>> = const { RefCell::new(Vec::new()) };
+}
+
+fn update_list(ui: &WebWindow) {
+    let query = ui.get_query().to_lowercase();
+    let rows = TRACKS.with(|tracks| {
+        tracks
+            .borrow()
+            .iter()
+            .filter(|track| track.title.to_lowercase().contains(&query))
+            .map(|track| WebTrack {
+                index: track.index,
+                title: track.title.clone().into(),
+                source: track.source.clone().into(),
+            })
+            .collect::<Vec<_>>()
+    });
+    ui.set_tracks(ModelRc::new(VecModel::from(rows)));
+}
+
+#[wasm_bindgen(start)]
+pub fn start() -> Result<(), JsValue> {
+    let ui = WebWindow::new().map_err(|error| JsValue::from_str(&error.to_string()))?;
+    ui.on_pick_files(|| pick_files());
+    ui.on_open_url(|url| open_url(url.as_str()));
+    ui.on_play(|index| play_index(index));
+    ui.on_toggle(|| toggle_audio());
+    ui.on_previous(|| previous_audio());
+    ui.on_next(|| next_audio());
+    ui.on_seek(|seconds| seek_audio(seconds));
+    ui.on_volume(|volume| volume_audio(volume));
+    ui.on_clear(|| clear_audio());
+    let weak = ui.as_weak();
+    ui.on_filter_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            update_list(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    let listener = Closure::<dyn FnMut(String)>::new(move |json: String| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Ok(snapshot) = serde_json::from_str::<Snapshot>(&json) else {
+            return;
+        };
+        let changed = TRACKS.with(|tracks| {
+            let mut tracks = tracks.borrow_mut();
+            let changed = tracks.len() != snapshot.tracks.len()
+                || tracks
+                    .iter()
+                    .zip(&snapshot.tracks)
+                    .any(|(a, b)| a.index != b.index || a.title != b.title || a.source != b.source);
+            if changed {
+                *tracks = snapshot.tracks;
+            }
+            changed
+        });
+        if changed {
+            update_list(&ui);
+        }
+        ui.set_now_title(snapshot.title.into());
+        ui.set_status(snapshot.status.into());
+        ui.set_playing(snapshot.playing);
+        ui.set_progress(snapshot.position);
+        ui.set_duration(snapshot.duration);
+    });
+    subscribe(listener.as_ref().unchecked_ref());
+    listener.forget();
+    ui.show()
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    WINDOW.with(|window| *window.borrow_mut() = Some(ui));
+    slint::run_event_loop().map_err(|error| JsValue::from_str(&error.to_string()))
+}

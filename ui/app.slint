@@ -4,9 +4,9 @@ export global Design {
     in-out property <int> theme-index: 0;
     in-out property <bool> reduced: false;
     out property <bool> light: theme-index >= 4;
-    out property <color> canvas: theme-index == 0 ? #000000 : theme-index == 1 ? #071419 : theme-index == 2 ? #06110d : theme-index == 3 ? #100d17 : theme-index == 4 ? #ffffff : theme-index == 5 ? #f4f9ff : theme-index == 6 ? #fff7f7 : #f5fbf6;
-    out property <color> sidebar: theme-index == 0 ? #08090b : theme-index == 1 ? #0b1b22 : theme-index == 2 ? #0a1812 : theme-index == 3 ? #171321 : theme-index == 4 ? #f6f6f8 : theme-index == 5 ? #eef5fd : theme-index == 6 ? #fff0f1 : #edf7ef;
-    out property <color> surface: theme-index == 0 ? #111215 : theme-index == 1 ? #10232c : theme-index == 2 ? #102119 : theme-index == 3 ? #211b2d : #ffffff;
+    out property <color> canvas: theme-index == 0 ? #101317 : theme-index == 1 ? #071419 : theme-index == 2 ? #06110d : theme-index == 3 ? #100d17 : theme-index == 4 ? #ffffff : theme-index == 5 ? #f4f9ff : theme-index == 6 ? #fff7f7 : #f5fbf6;
+    out property <color> sidebar: theme-index == 0 ? #15191e : theme-index == 1 ? #0b1b22 : theme-index == 2 ? #0a1812 : theme-index == 3 ? #171321 : theme-index == 4 ? #f6f6f8 : theme-index == 5 ? #eef5fd : theme-index == 6 ? #fff0f1 : #edf7ef;
+    out property <color> surface: theme-index == 0 ? #1c2229 : theme-index == 1 ? #10232c : theme-index == 2 ? #102119 : theme-index == 3 ? #211b2d : #ffffff;
     out property <color> raised: theme-index == 0 ? #1d1f23 : theme-index == 1 ? #18323d : theme-index == 2 ? #182e22 : theme-index == 3 ? #2b2339 : theme-index == 4 ? #f0f0f3 : theme-index == 5 ? #e6f0fb : theme-index == 6 ? #fce9ec : #e5f2e8;
     out property <color> hover: theme-index == 0 ? #25282e : theme-index == 1 ? #1c3945 : theme-index == 2 ? #203a2b : theme-index == 3 ? #352b46 : theme-index == 4 ? #e8e8ee : theme-index == 5 ? #dceafe : theme-index == 6 ? #f8dde2 : #d9ecdf;
     out property <color> border: theme-index == 0 ? #292b30 : theme-index == 1 ? #28444e : theme-index == 2 ? #2d4737 : theme-index == 3 ? #483b56 : theme-index == 4 ? #e5e5ea : theme-index == 5 ? #d0deed : theme-index == 6 ? #ead0d6 : #d2e5d8;
@@ -66,7 +66,8 @@ component Slider inherits Rectangle {
     height: 22px; min-width: 50px; preferred-width: 160px;
     property <float> fraction: maximum > minimum ? max(0, min(1, (value - minimum) / (maximum - minimum))) : 0;
     Rectangle { y: 9px; height: 3px; width: parent.width; border-radius: 2px; background: Design.border; }
-    Rectangle { x: 0px; y: 9px; height: 3px; width: parent.width * root.fraction; border-radius: 2px; background: root.enabled ? Design.text : Design.muted; }
+    Rectangle { x: 0px; y: 9px; height: 3px; width: parent.width * root.fraction; border-radius: 2px; background: root.enabled ? Design.accent : Design.muted;
+        animate width { duration: Design.reduced || touch.pressed ? 0ms : 180ms; easing: linear; } }
     Rectangle { x: (parent.width - 10px) * root.fraction; y: 5px; width: 10px; height: 10px; border-radius: 5px; background: root.enabled ? Design.text : Design.subtle; border-width: focus.has-focus ? 1px : 0px; border-color: Design.muted; }
     function move-value() { root.value = max(root.minimum, min(root.maximum, root.minimum + (touch.mouse-x / root.width) * (root.maximum - root.minimum))); if(root.continuous){root.changed();} }
     focus := FocusScope { enabled: root.enabled; key-pressed(event) => { if(event.text == Key.RightArrow) {root.value=min(root.maximum,root.value+(root.maximum - root.minimum)/100);root.changed();return accept;} if(event.text == Key.LeftArrow) {root.value=max(root.minimum,root.value - (root.maximum - root.minimum)/100);root.changed();return accept;} return reject; } }
@@ -111,18 +112,19 @@ component Action inherits Rectangle {
     accessible-role: button; accessible-label: text == "▶" ? "Play" : text == "Ⅱ" ? "Pause" : text == "♥" ? "Remove from favorites" : text == "♡" ? "Add to favorites" : text == "⚙" ? "Settings" : text == "+" ? "Add to queue" : text == "Next" ? "Play next" : text == "|‹" ? "Previous track" : text == "›|" ? "Next track" : text == "↑" ? "Move up" : text == "↓" ? "Move down" : text == "×" ? "Remove from queue" : text;
     accessible-enabled: root.enabled; accessible-action-default => {if(root.enabled){root.triggered();}}
     property <bool> icon-only: text == "▶" || text == "Ⅱ" || text == "♥" || text == "♡" || text == "⚙" || text == "|‹" || text == "›|" || text == "↑" || text == "↓" || text == "×" || text == "+";
-    property <image> icon-image: text == "▶" ? @image-url("icons/play-button.png") : text == "Ⅱ" ? @image-url("icons/pause.svg") : text == "♥" ? @image-url("icons/heart.svg") : text == "♡" ? @image-url("icons/heart-outline.svg") : text == "⚙" ? @image-url("icons/settings.svg") : text == "|‹" ? @image-url("icons/previous.svg") : text == "›|" ? @image-url("icons/next.svg") : text == "↑" ? @image-url("icons/move-up.svg") : text == "↓" ? @image-url("icons/move-down.svg") : text == "×" ? @image-url("icons/close.svg") : @image-url("icons/plus.svg");
+    property <image> icon-image: text == "▶" ? @image-url("icons/play.svg") : text == "Ⅱ" ? @image-url("icons/pause.svg") : text == "♥" ? @image-url("icons/heart.svg") : text == "♡" ? @image-url("icons/heart-outline.svg") : text == "⚙" ? @image-url("icons/settings.svg") : text == "|‹" ? @image-url("icons/previous.svg") : text == "›|" ? @image-url("icons/next.svg") : text == "↑" ? @image-url("icons/move-up.svg") : text == "↓" ? @image-url("icons/move-down.svg") : text == "×" ? @image-url("icons/close.svg") : @image-url("icons/plus.svg");
     preferred-width: icon-only ? 44px : label.preferred-width + 32px;
     min-width: 44px;
     height: 42px; horizontal-stretch: 0; vertical-stretch: 0;
     border-radius: icon-only ? 21px : 11px;
     background: !root.enabled ? Design.sidebar : root.light ? Design.accent : root.selected ? Design.accent-soft : touch.pressed ? Design.raised : touch.has-hover ? Design.hover : Design.light ? Design.raised : Design.surface;
-    animate background { duration: Design.reduced ? 0ms : 130ms; }
+    animate background { duration: Design.reduced ? 0ms : 120ms; easing: ease-out; }
     border-color: focus.has-focus ? Design.muted : Design.border;
     border-width: focus.has-focus || (Design.light && !root.light) ? 1px : 0px;
     label := Text { x: 0px; y: 0px; width: parent.width; height: parent.height; visible: !root.icon-only; text: root.text; color: !root.enabled ? Design.subtle : root.light ? Design.on-accent : Design.text; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
     if root.icon-only && root.text == "▶": Image {
-        width: 31px; height: 31px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+        colorize: root.light ? Design.on-accent : Design.text;
+        width: 20px; height: 20px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
         source: root.icon-image;
     }
     if root.icon-only && root.text != "▶": Image {
@@ -141,7 +143,8 @@ component NavItem inherits Rectangle {
     callback triggered();
     accessible-role: button; accessible-label: text; accessible-action-default => {root.triggered();}
     height: 42px; border-radius: 11px;
-    background: root.selected ? Design.accent-soft : focus.has-focus || touch.has-hover ? Design.hover : Design.canvas;
+    background: root.selected ? Design.accent-soft : focus.has-focus || touch.has-hover ? Design.hover : Design.sidebar;
+    animate background { duration: Design.reduced ? 0ms : 160ms; easing: ease-out; }
     Image { x: 13px; y: 11px; width: 20px; height: 20px; source: root.icon; colorize: root.selected ? Design.accent : Design.muted; }
     Text { x: 43px; y: 0px; width: parent.width - 55px; height: parent.height; text: root.text; overflow: elide; color: root.selected ? Design.accent : Design.muted; font-size: 13px; font-weight: root.selected ? 600 : 400; vertical-alignment: center; }
     focus := FocusScope { key-pressed(event) => { if(event.text == "\n" || event.text == " ") {root.triggered();return accept;}return reject;} }
@@ -155,7 +158,8 @@ component MobileTab inherits Rectangle {
     callback triggered();
     min-width: 0px; horizontal-stretch: 1;
     background: focus.has-focus ? Design.surface : Design.canvas;
-    border-radius: 5px;
+    border-radius: 10px;
+    animate background { duration: Design.reduced ? 0ms : 120ms; easing: ease-out; }
     accessible-role: button; accessible-label: text; accessible-action-default => {root.triggered();}
     Image { source: root.icon; colorize: root.selected ? Design.accent : Design.muted; width: 20px; height: 20px; x: (parent.width - self.width)/2; y: 4px; }
     Text { text: root.text; color: root.selected ? Design.accent : Design.muted; font-size: 10px; horizontal-alignment: center; y: 29px; }
@@ -172,16 +176,34 @@ component Cover inherits Rectangle {
     if root.kind != "radio" && root.kind != "audiobook" && root.kind != "podcast": Image { source: @image-url("icons/music.svg"); colorize: Design.muted; width: 28px; height: 28px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; }
     if root.artwork.width > 0: Image { source: root.artwork; image-fit: cover; width: parent.width; height: parent.height; }
 }
+component ArtworkTile inherits Rectangle {
+    in property <TrackRow> track;
+    callback triggered();
+    min-width: 0px; horizontal-stretch: 1; height: 154px;
+    border-radius: 12px;
+    background: focus.has-focus || touch.has-hover ? Design.hover : Design.surface;
+    animate background { duration: Design.reduced ? 0ms : 160ms; easing: ease-out; }
+    Cover {
+        x: 8px; y: 8px; width: parent.width - 16px; height: 88px;
+        title: root.track.title; kind: root.track.kind; artwork: root.track.artwork;
+    }
+    Text { x: 10px; y: 103px; width: parent.width - 20px; height: 20px; text: root.track.title; color: Design.text; font-weight: 600; overflow: elide; }
+    Text { x: 10px; y: 126px; width: parent.width - 20px; height: 18px; text: root.track.artist; color: Design.muted; font-size: 12px; overflow: elide; }
+    accessible-role: button; accessible-label: root.track.title + " by " + root.track.artist;
+    accessible-action-default => { root.triggered(); }
+    focus := FocusScope { key-pressed(event) => {if(event.text == "\n" || event.text == " "){root.triggered();return accept;}return reject;} }
+    touch := TouchArea { clicked => {focus.focus();root.triggered();} }
+}
 component QuickCard inherits Rectangle {
     in property <string> symbol;
     in property <string> text;
     callback triggered();
-    height: 92px; min-width: 0px; horizontal-stretch: 1; border-radius: 9px; background: touch.has-hover ? Design.border : Design.surface;
+    height: 76px; min-width: 0px; horizontal-stretch: 1; border-radius: 9px; background: touch.has-hover ? Design.border : Design.surface;
     accessible-role: button; accessible-label: text; accessible-action-default => {root.triggered();}
     VerticalLayout { padding: 10px; spacing: 8px; Rectangle { height: 28px;
         if root.symbol == "♥" || root.symbol == "♬": Image { source: root.symbol == "♥" ? @image-url("icons/heart.svg") : @image-url("icons/music-light.svg"); width: 24px; height: 24px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; }
         if root.symbol != "♥" && root.symbol != "♬": Text { text: root.symbol; color: Design.text; font-size: 24px; horizontal-alignment: center; }
-    } Text { text: root.text; color: Design.muted; font-size: 10px; wrap: word-wrap; horizontal-alignment: center; } }
+    } Text { text: root.text; color: Design.muted; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; } }
     touch := TouchArea { clicked => {root.triggered();} }
     FocusScope { focus-on-click: false; key-pressed(event) => {if(event.text=="\n" || event.text==" "){root.triggered();return accept;}return reject;} }
 }
@@ -196,6 +218,7 @@ export component MainWindow inherits Window {
     in property <int> theme-index: 0;
     in property <bool> reduced-motion: false;
     in property <bool> force-reduced-motion: false;
+    in property <bool> replay-gain: false;
     in property <bool> loading: false;
     in property <bool> scanning: false;
     in property <bool> home-recent: false;
@@ -394,14 +417,17 @@ export component MainWindow inherits Window {
                     padding-left: root.mobile ? 20px : 28px; padding-right: root.mobile ? 20px : 28px; padding-bottom: 24px; spacing: 16px; alignment: start;
                     ScreenHeading { title: root.heading; subtitle: root.subheading; mobile: root.mobile; }
                     if root.page == 0: Rectangle {
-                        height: root.mobile ? 162px : 190px; border-radius: 14px; background: Design.accent-soft;
+                        height: 112px; border-radius: 16px; background: Design.accent-soft;
                         HorizontalLayout { padding: root.mobile ? 18px : 26px; spacing: 20px;
                             VerticalLayout { alignment: center; spacing: 10px;
-                                Text { text: "MAKE TIME FOR SOUND"; color: Design.muted; font-size: 10px; letter-spacing: 1px; }
-                                Text { text: "Your music.\nYour moment."; color: Design.text; font-size: root.mobile ? 24px : 32px; font-weight: 700; }
-                                Action { text: root.library-count > 0 ? "Open library" : "Add your music"; light: true; triggered => {if(root.library-count > 0){root.navigate(1);}else{root.action("pick-files");}} }
+                                
+                                Text { text: "Your library"; color: Design.text; font-size: root.mobile ? 22px : 26px; font-weight: 700; }
+                                HorizontalLayout { spacing: 8px;
+                                    Action { text: root.library-count > 0 ? "Open library" : "Add your music"; min-width: 150px; max-width: 150px; light: true; triggered => {if(root.library-count > 0){root.navigate(1);}else{root.action("pick-files");}} }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
                             }
-                            if root.tracks.length > 0 && !root.mobile: Cover { title: root.tracks[0].title; kind: root.tracks[0].kind; artwork: root.tracks[0].artwork; width: 138px; height: 138px; vertical-stretch: 0; }
+                            if root.tracks.length > 0 && !root.mobile: Cover { title: root.tracks[0].title; kind: root.tracks[0].kind; artwork: root.tracks[0].artwork; width: 76px; height: 76px; vertical-stretch: 0; }
                         }
                     }
                     if root.page == 0: HorizontalLayout { spacing: 7px;
@@ -422,6 +448,7 @@ export component MainWindow inherits Window {
                         QuickCard { symbol: "↓"; text: "Downloaded"; triggered => {root.action("downloads");} }
                         QuickCard { symbol: "◷"; text: "Recently Played"; triggered => {root.navigate(0);} }
                         QuickCard { symbol: "♬"; text: "Your Mix"; triggered => {root.action("your-mix");} }
+                        QuickCard { symbol: "✦"; text: "For you"; triggered => {root.navigate(9);root.action("recommendations");} }
                     }
                     if root.page == 1 || root.page == 7 || root.page == 6: VerticalLayout { spacing: 10px;
                         HorizontalLayout { spacing: 8px;
@@ -435,6 +462,13 @@ export component MainWindow inherits Window {
                         }
                     }
                     if root.page == 1: HorizontalLayout { spacing: 10px; Action { text: "Tracks"; triggered => {root.navigate(1);} } Action { text: "Albums"; triggered => {root.action("albums");} } Action { text: "Artists"; triggered => {root.action("artists");} } Rectangle {} }
+                    if root.page == 1: HorizontalLayout { spacing: 10px;
+                        Action { text: "Genres"; triggered => {root.action("browse-genres");} }
+                        Action { text: "Composers"; triggered => {root.action("browse-composers");} }
+                        Action { text: "Years"; triggered => {root.action("browse-years");} }
+                        Action { text: "Decades"; triggered => {root.action("browse-decades");} }
+                        Rectangle {}
+                    }
                     if root.page == 2: HorizontalLayout {
                         spacing: 10px;
                         Action { text: "Trending"; triggered => {root.action("online-trending");} }
@@ -456,6 +490,13 @@ export component MainWindow inherits Window {
                         Action { text: "Online"; selected: root.audiobook-section == 0; triggered => {root.audiobook-section = 0; root.action("books-top");} }
                         Action { text: "Genres"; selected: root.audiobook-section == 0 && root.collections.length > 0; triggered => {root.audiobook-section = 0; root.action("books-genres");} }
                         Action { text: "Local files"; selected: root.audiobook-section == 1; triggered => {root.audiobook-section = 1; root.action("books-local");} }
+                        Rectangle {}
+                    }
+                    if root.page == 3 && root.audiobook-section == 1: HorizontalLayout { spacing: 10px;
+                        Action { text: "Genres"; triggered => {root.action("browse-genres");} }
+                        Action { text: "Authors"; triggered => {root.action("authors");} }
+                        Action { text: "Years"; triggered => {root.action("browse-years");} }
+                        Action { text: "Decades"; triggered => {root.action("browse-decades");} }
                         Rectangle {}
                     }
                     if root.page == 3 && root.audiobook-section == 1: VerticalLayout { spacing: 10px;
@@ -488,7 +529,7 @@ export component MainWindow inherits Window {
                     }
                     if root.page == 4: HorizontalLayout {
                         spacing: 10px;
-                        Action { text: "Popular"; triggered => {root.action("podcasts-top");} }
+                        Action { text: "US chart"; triggered => {root.action("podcasts-top");} }
                         Action { text: "Genres"; triggered => {root.action("podcasts-genres");} }
                         Rectangle {}
                     }
@@ -510,8 +551,22 @@ export component MainWindow inherits Window {
                     if root.page == 5: HorizontalLayout {
                         spacing: 10px;
                         Action { text: "Top stations"; triggered => {root.action("radio-top");} }
+                        Action { text: "Trending"; triggered => {root.action("radio-trending");} }
                         Action { text: "Countries"; triggered => {root.action("radio-countries");} }
                         Action { text: "Genres"; triggered => {root.action("radio-genres");} }
+                        Rectangle {}
+                    }
+                    if root.page == 9: HorizontalLayout { spacing: 6px;
+                        Action { text: "All"; triggered => {root.action("search-kind:all");} }
+                        Action { text: "Music"; triggered => {root.action("search-kind:music");} }
+                        Action { text: "Books"; triggered => {root.action("search-kind:books");} }
+                        Action { text: "Shows"; triggered => {root.action("search-kind:podcasts");} }
+                        Action { text: "Radio"; triggered => {root.action("search-kind:radio");} }
+                    }
+                    if root.page == 9: HorizontalLayout { spacing: 6px;
+                        Action { text: "Ambient"; triggered => {root.action("search-kind:ambient");} }
+                        Action { text: "Recordings"; triggered => {root.action("search-kind:recordings");} }
+                        Action { text: "For you"; triggered => {root.action("recommendations");} }
                         Rectangle {}
                     }
                     if root.page == 5 || root.page == 9: HorizontalLayout {
@@ -545,6 +600,16 @@ export component MainWindow inherits Window {
                         Text { text: "Playback"; color: Design.text; font-size: 18px; font-weight: 700; }
                         HorizontalLayout { Text { text: "Playback speed"; color: Design.muted; vertical-alignment: center; } Slider { label: "Playback speed"; enabled: !root.casting; minimum: 0.5; maximum: 2; value <=> root.speed; changed => {root.set-speed(self.value);} } Text { text: round(root.speed * 100)/100 + "×"; color: Design.text; width: 44px; vertical-alignment: center; } }
                         Text { text: "Playback speed preserves pitch."; color: Design.muted; }
+                        if !root.native-mobile: HorizontalLayout { spacing: 8px;
+                            Action { text: "Audio outputs"; triggered => {root.action("output-list");} }
+                            Action { text: "Stop audio"; triggered => {root.action("stop");} }
+                            Rectangle {}
+                        }
+                        HorizontalLayout { spacing: 8px;
+                            Action { text: root.replay-gain ? "ReplayGain on" : "ReplayGain off"; selected: root.replay-gain; triggered => {root.preference("replay-gain", !root.replay-gain);} }
+                            Rectangle {}
+                        }
+                        Text { text: "Use embedded track gain for local music when available."; color: Design.muted; wrap: word-wrap; }
                         Text { text: "Equalizer"; color: Design.text; font-size: 18px; font-weight: 700; }
                         for band[index] in root.eq-bands: HorizontalLayout { Text { text: band.name; width: 70px; color: Design.muted; vertical-alignment: center; } Slider { label: band.name + " equalizer gain"; enabled: !root.casting; minimum: -12; maximum: 12; value: band.gain; changed => {root.set-eq(index,self.value);} } Text { text: round(band.gain*10)/10 + " dB"; color: Design.muted; width: 60px; vertical-alignment: center; } }
                         Action { text: "Reset equalizer"; triggered => {root.action("eq-reset");} }
@@ -651,7 +716,7 @@ export component MainWindow inherits Window {
                         }
                         Text { text: "Offline by default"; color: Design.text; font-size: 18px; font-weight: 700; }
                         Text { text: "No telemetry. Connections are optional. Enabled scrobblers send listening metadata and retry offline listens; secrets use your operating system's secure storage."; color: Design.muted; wrap: word-wrap; }
-                        Text { text: "Auvemir 0.2.0 · GPL-3.0"; color: Design.subtle; }
+                        Text { text: "Auvemir 0.3.0 · GPL-3.0"; color: Design.subtle; }
                     }
                     if root.collections.length > 0: VerticalLayout {
                         spacing: 8px;
@@ -662,7 +727,7 @@ export component MainWindow inherits Window {
                                 Text { text: "▤"; color: Design.muted; width: 24px; font-size: 20px; vertical-alignment: center; }
                                 VerticalLayout { alignment: center; spacing: 3px;
                                     Text { text: c.title; color: Design.text; font-size: 14px; font-weight: 500; overflow: elide; }
-                                    Text { text: c.subtitle; color: Design.muted; font-size: 11px; overflow: elide; }
+                                    Text { text: c.subtitle; color: Design.muted; font-size: 12px; overflow: elide; }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                                 Text { text: "›"; color: Design.muted; font-size: 16px; vertical-alignment: center; }
@@ -702,11 +767,22 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                    if root.page == 0 && root.tracks.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Text { text: root.home-recent ? "Recently played highlights" : "Explore your music"; color: Design.text; font-size: 19px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            if root.tracks.length > 0: ArtworkTile { track: root.tracks[0]; triggered => {root.play-track(root.tracks[0].id);} }
+                            if root.tracks.length > 1: ArtworkTile { track: root.tracks[1]; triggered => {root.play-track(root.tracks[1].id);} }
+                            if !root.mobile && root.tracks.length > 2: ArtworkTile { track: root.tracks[2]; triggered => {root.play-track(root.tracks[2].id);} }
+                            if !root.mobile && root.tracks.length > 3: ArtworkTile { track: root.tracks[3]; triggered => {root.play-track(root.tracks[3].id);} }
+                        }
+                    }
                     if root.tracks.length > 0: VerticalLayout {
                         spacing: 4px;
                         if !root.mobile: HorizontalLayout { Text { text: "TITLE"; color: Design.subtle; font-size: 10px; } Text { text: "ALBUM"; color: Design.subtle; font-size: 10px; preferred-width: 160px; horizontal-stretch: 0; } Text { text: "TIME"; color: Design.subtle; font-size: 10px; width: 66px; } Text { text: ""; width: 76px; } }
                         for track[i] in root.tracks: Rectangle {
-                            height: root.mobile ? 76px : 70px; border-radius: 6px;
+                            height: root.mobile ? 70px : 62px; border-radius: 12px;
                             background: track.id == root.current-id ? Design.accent-soft : row-touch.has-hover ? Design.surface : Design.sidebar;
                             border-width: 1px; border-color: track.id == root.current-id || row-focus.has-focus ? Design.accent : Design.border;
                             row-focus := FocusScope { focus-on-click: false; key-pressed(event) => { if(event.text=="\n"){root.play-track(track.id);return accept;}if(event.text==" "){if(track.id==root.current-id){root.action("toggle");}else{root.play-track(track.id);}return accept;}return reject;} }
@@ -715,7 +791,7 @@ export component MainWindow inherits Window {
                                 Rectangle { width: 44px; horizontal-stretch: 0; Cover { x: 0px; y: (parent.height - self.height)/2; title: track.title; kind: track.kind; artwork: track.artwork; width: 44px; height: 44px; } }
                                 VerticalLayout { alignment: center; spacing: 4px;
                                     Text { text: track.title; color: Design.text; font-size: 13px; overflow: elide; }
-                                    Text { text: track.artist + (track.downloaded ? " · Offline" : ""); color: Design.muted; font-size: 11px; overflow: elide; }
+                                    Text { text: track.artist + (track.downloaded ? " · Offline" : ""); color: Design.muted; font-size: 12px; overflow: elide; }
                                 }
                                 if !root.mobile: Text { text: track.album; color: Design.muted; font-size: 12px; preferred-width: 160px; horizontal-stretch: 0; overflow: elide; vertical-alignment: center; }
                                 if !root.mobile || root.page == 8: Text { text: track.duration; color: Design.muted; font-size: 11px; width: 58px; vertical-alignment: center; }
@@ -742,7 +818,7 @@ export component MainWindow inherits Window {
                     Cover { title: root.now-title; kind: "music"; artwork: root.now-artwork; width: 44px; height: 44px; vertical-stretch: 0; }
                     VerticalLayout { spacing: 5px; alignment: center; preferred-width: root.mobile ? 150px : 210px;
                         Text { text: root.now-title; color: Design.text; font-size: 12px; overflow: elide; }
-                        Text { text: root.now-artist; color: Design.muted; font-size: 11px; overflow: elide; }
+                        Text { text: root.now-artist; color: Design.muted; font-size: 12px; overflow: elide; }
                         TouchArea { clicked => {root.player-expanded=true;} }
                     }
                     if !root.mobile: VerticalLayout { spacing: 8px;
@@ -789,7 +865,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout { Text { text: root.elapsed; color: Design.muted; font-size: 11px; } Rectangle {} Text { text: root.total; color: Design.muted; font-size: 11px; } }
                     HorizontalLayout { alignment: center; spacing: root.mobile ? 6px : 12px; Action { text: "−15s"; enabled: root.can-seek; triggered => {root.action("back15");} } Action { text: "|‹"; triggered => {root.action("previous");} } Action { text: root.playing ? "Ⅱ" : "▶"; light: true; height: 48px; triggered => {root.action("toggle");} } Action { text: "›|"; triggered => {root.action("next");} } Action { text: "+30s"; enabled: root.can-seek; triggered => {root.action("forward30");} } }
                     HorizontalLayout { spacing: 8px; Action { text: "Lyrics"; triggered => {root.show-lyrics=!root.show-lyrics;root.action("lyrics");} } Action { text: "Bookmark"; enabled: root.can-seek; triggered => {root.bookmark(root.bookmark-name == "" ? root.elapsed : root.bookmark-name);} } Rectangle {} }
-                    HorizontalLayout { spacing: 8px; if root.has-embedded-chapters: Action { text: "Chapters"; triggered => {root.player-expanded=false;root.action("book-chapters");} } Action { text: root.downloading ? "Pause download" : "Download"; enabled: root.can-download; triggered => {root.action("download");} } Rectangle {} }
+                    HorizontalLayout { spacing: 8px; if root.has-embedded-chapters: Action { text: "Chapters"; triggered => {root.player-expanded=false;root.action("book-chapters");} } if root.can-download: Action { text: root.downloading ? "Pause download" : "Download"; triggered => {root.action("download");} } Rectangle {} }
                     if !root.mobile && root.show-lyrics: HorizontalLayout { Action { text: "Lyrics −0.5s"; triggered => {root.action("lyrics-earlier");} } Action { text: "Lyrics +0.5s"; triggered => {root.action("lyrics-later");} } Rectangle {} }
                     if !root.mobile && root.show-lyrics: Action { text: "Edit lyrics"; enabled: root.current-id != ""; triggered => {root.lyrics-edit-id=root.current-id;root.lyrics-draft=root.lyrics;root.lyrics-editor=true;} }
                 }

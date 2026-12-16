@@ -1,0 +1,84 @@
+import { Button, LineEdit, ListView } from "std-widgets.slint";
+
+export struct WebTrack { index: int, title: string, source: string }
+export component WebWindow inherits Window {
+    title: "Auvemir";
+    min-width: 320px;
+    min-height: 480px;
+    background: #101317;
+    in property <[WebTrack]> tracks;
+    in property <string> now-title: "Nothing playing";
+    in property <string> status;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <float> duration;
+    in-out property <string> address;
+    in-out property <string> query;
+    callback filter-changed();
+    changed query => { root.filter-changed(); }
+    callback pick-files();
+    callback open-url(string);
+    callback play(int);
+    callback toggle();
+    callback previous();
+    callback next();
+    callback seek(float);
+    callback volume(float);
+    callback clear();
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        Text { text: "Auvemir"; color: #f5f5f7; font-size: 28px; font-weight: 700; }
+        Text { text: "Your browser audio library"; color: #a0a2a8; font-size: 14px; }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "Add files"; clicked => {root.pick-files();} }
+            Button { text: "Clear"; clicked => {root.clear();} }
+            Rectangle {}
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            LineEdit { text <=> root.address; placeholder-text: "Direct audio URL"; accepted => {root.open-url(root.address);} }
+            Button { text: "Add URL"; clicked => {root.open-url(root.address);} }
+        }
+        LineEdit { text <=> root.query; placeholder-text: "Search this queue"; }
+        ListView {
+            vertical-stretch: 1;
+            for track in root.tracks: Rectangle {
+                height: 52px;
+                border-radius: 8px;
+                background: touch.has-hover ? #25282e : #1c2229;
+                Text { x: 12px; y: 5px; width: parent.width - 24px; text: track.title; color: #f5f5f7; font-size: 14px; overflow: elide; }
+                Text { x: 12px; y: 28px; width: parent.width - 24px; text: track.source; color: #a0a2a8; font-size: 11px; overflow: elide; }
+                touch := TouchArea { clicked => {root.play(track.index);} }
+                accessible-role: button;
+                accessible-label: track.title;
+                accessible-action-default => {root.play(track.index);}
+            }
+        }
+        Rectangle {
+            height: 4px;
+            background: #292b30;
+            Rectangle {
+                width: root.duration > 0 ? parent.width * min(1, root.progress / root.duration) : 0px;
+                height: parent.height;
+                background: #63d4ac;
+            }
+        }
+        Text { text: root.now-title; color: #f5f5f7; font-size: 16px; overflow: elide; }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "Previous"; clicked => {root.previous();} }
+            Button { text: root.playing ? "Pause" : "Play"; clicked => {root.toggle();} }
+            Button { text: "Next"; clicked => {root.next();} }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "Back 15s"; enabled: root.duration > 0; clicked => {root.seek(max(0, root.progress - 15));} }
+            Button { text: "Ahead 15s"; enabled: root.duration > 0; clicked => {root.seek(min(root.duration, root.progress + 15));} }
+            Button { text: "50%"; clicked => {root.volume(0.5);} }
+            Button { text: "100%"; clicked => {root.volume(1);} }
+        }
+        Text { text: root.status; color: #a0a2a8; font-size: 12px; wrap: word-wrap; }
+    }
+}

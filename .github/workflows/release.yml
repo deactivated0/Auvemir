@@ -3,11 +3,15 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
+    branches: [Main]
+    paths: ['Cargo.toml']
 permissions:
   contents: read
 jobs:
   mobile:
     uses: ./.github/workflows/mobile.yml
+  web:
+    uses: ./.github/workflows/web.yml
   build:
     strategy:
       fail-fast: false
@@ -16,13 +20,14 @@ jobs:
           - {os: ubuntu-24.04, name: linux-x86_64}
           - {os: ubuntu-24.04-arm, name: linux-aarch64}
           - {os: windows-2025, name: windows-x86_64}
+          - {os: windows-11-arm, name: windows-arm64}
           - {os: macos-15-intel, name: macos-x86_64}
           - {os: macos-15, name: macos-arm64}
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev pkg-config libasound2-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libx11-dev rpm cpio zstd ffmpeg xvfb xauth xdotool python3-pil fonts-dejavu-core
@@ -35,7 +40,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install llvm nsis -y --no-progress
+          if ("${{ runner.arch }}" -ne 'ARM64') {
+            choco upgrade llvm nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Toolchain
         run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
@@ -68,7 +76,16 @@ jobs:
         run: |
           python packaging/build_windows.py --makensis 'C:\Program Files (x86)\NSIS\makensis.exe'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - name: Capture current interface
+        if: runner.os == 'Linux' && matrix.name == 'linux-x86_64'
+        run: python3 tools/capture_screenshots.py target/release/auvemir --output dist/screenshots
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'Linux' && matrix.name == 'linux-x86_64'
+        with:
+          name: fresh-screenshots
+          path: dist/screenshots
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: auvemir-${{ matrix.name }}
           path: |
@@ -87,33 +104,33 @@ jobs:
   source:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install 1.99.0 --profile minimal
       - run: cargo +1.99.0 vendor --locked vendor > vendor-config.toml
       - run: |
           mkdir -p .cargo dist
           mv vendor-config.toml .cargo/config.toml
           tar --exclude=target --exclude=dist --exclude=.git -cJf dist/auvemir-corresponding-source.tar.xz .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: auvemir-corresponding-source
           path: dist/*
   release:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    needs: [build, source, mobile]
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/Main'
+    needs: [build, source, mobile, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
       - name: Select release version and target
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_REF" == refs/heads/Main ]]; then
             version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
             tag="v$version"
             target="$GITHUB_SHA"
@@ -148,7 +165,7 @@ jobs:
               shutil.copy2(source, destination)
           PY
       - name: Bundle section screenshots
-        run: zip -qr "release-assets/Auvemir-${AUVEMIR_VERSION}-screenshots.zip" docs/screenshots
+        run: (cd artifacts/fresh-screenshots && zip -qr "../../release-assets/Auvemir-${AUVEMIR_VERSION}-screenshots.zip" .)
       - name: Create reviewable draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -162,3 +179,9 @@ jobs:
             release_target=(--verify-tag)
           fi
           gh release create "$AUVEMIR_TAG" release-assets/* "${release_target[@]}" --draft --title "Auvemir $AUVEMIR_VERSION" --notes-file CHANGELOG.md
+
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$AUVEMIR_TAG" --draft=false

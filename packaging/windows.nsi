@@ -5,8 +5,11 @@
 !ifndef APP_BINARY
 !define APP_BINARY "..\target\release\auvemir.exe"
 !endif
+!ifndef APP_ARCH
+!define APP_ARCH "x86_64"
+!endif
 Name "Auvemir"
-OutFile "..\dist\Auvemir-${APP_VERSION}-windows-x86_64-Setup.exe"
+OutFile "..\dist\Auvemir-${APP_VERSION}-windows-${APP_ARCH}-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Auvemir"
 RequestExecutionLevel user
 !define MUI_ICON "icons\auvemir.ico"

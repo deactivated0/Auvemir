@@ -31,8 +31,8 @@ def main():
     if 'windows' not in target:
         parser.error('Run on Windows or specify a Windows --target and cross toolchain')
     arch = 'arm64' if target.startswith('aarch64') else 'x86_64'
-    if arch != 'x86_64':
-        parser.error('The NSIS package currently targets Windows x86_64')
+    if not target.startswith(('aarch64-', 'x86_64-')):
+        parser.error('Supported Windows architectures are x86_64 and arm64')
     env = os.environ.copy()
     if target.endswith('msvc'):
         env['RUSTFLAGS'] = env.get('RUSTFLAGS', '') + ' -C target-feature=+crt-static'
@@ -69,8 +69,8 @@ def main():
     if not args.makensis:
         raise RuntimeError('Install NSIS or provide --makensis to build the installer')
     prefix = '/' if os.name == 'nt' else '-'
-    run([args.makensis, prefix + 'DAPP_BINARY=' + str(binary), prefix + 'DAPP_VERSION=' + VERSION, 'windows.nsi'], env, ROOT / 'packaging')
-    installer = ROOT / 'dist' / f'Auvemir-{VERSION}-windows-x86_64-Setup.exe'
+    run([args.makensis, prefix + 'DAPP_BINARY=' + str(binary), prefix + 'DAPP_VERSION=' + VERSION, prefix + 'DAPP_ARCH=' + arch, 'windows.nsi'], env, ROOT / 'packaging')
+    installer = ROOT / 'dist' / f'Auvemir-{VERSION}-windows-{arch}-Setup.exe'
     artifacts = []
     for path in [archive, installer]:
         with path.open('rb') as source:

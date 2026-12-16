@@ -29,20 +29,40 @@ def main():
                     result=subprocess.run(["xdotool","search","--onlyvisible","--name","^Auvemir$"],env=env,capture_output=True,text=True)
                     return result.stdout.strip().splitlines()[-1] if result.returncode==0 else None
                 window=wait_for(window_id);input_command(env,"windowsize","--sync",window,1180,780);input_command(env,"windowfocus",window);time.sleep(.4)
-                def key(value): input_command(env,"windowfocus","--sync",window);input_command(env,"key","--clearmodifiers",value);time.sleep(.25)
+                def key(value): input_command(env,"key","--clearmodifiers",value);time.sleep(.25)
                 def click(x,y): input_command(env,"windowfocus","--sync",window);input_command(env,"mousemove","--window",window,x,y);time.sleep(.1);input_command(env,"click",1);time.sleep(.25)
+                def snapshot(path):
+                    geometry=input_command(env,"getwindowgeometry","--shell",window)
+                    values=dict(line.split("=",1) for line in geometry.splitlines() if "=" in line)
+                    x,y,w,h=(int(values[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+                    code="from PIL import ImageGrab; import sys; x,y,w,h=map(int,sys.argv[2:]); ImageGrab.grab(xdisplay=__import__('os').environ['DISPLAY']).crop((x,y,x+w,y+h)).save(sys.argv[1])"
+                    subprocess.run([sys.executable,"-c",code,str(path),str(x),str(y),str(w),str(h)],env=env,check=True)
                 key("ctrl+2")
-                # Matte 0.2 layout: 42px controls move sorting and row actions lower.
-                click(470,356);key("Home");key("Down");key("Down");key("Escape");click(450,100)
+                snapshot(folder/"library-before-sort.png")
+                # The sort control sits below the metadata browsing toolbar.
+                click(340,414);snapshot(folder/"library-popup.png");key("Home");key("Down");key("Down");key("Return")
+                snapshot(folder/"library-after-sort.png")
                 wait_for(lambda: scalar("SELECT value FROM settings WHERE key='library-sort'")=="2");checks.append("native sort control persists artist order")
-                click(1028,480);wait_for(lambda: scalar("SELECT count(*) FROM media WHERE favorite=1")==1);checks.append("native favorite action")
-                click(1072,480);wait_for(lambda: len(json.loads(scalar("SELECT value FROM settings WHERE key='queue'") or "[[],0]")[0]) == 1);checks.append("native add to queue")
-                click(400,480);wait_for(lambda: scalar("SELECT count(*) FROM history")>0);checks.append("actual decode/output pipeline through null ALSA sink")
-                key("ctrl+comma");click(500,194);key("Home");key("Down");key("Escape");click(450,100)
+                click(1028,535);wait_for(lambda: scalar("SELECT count(*) FROM media WHERE favorite=1")==1);checks.append("native favorite action")
+                click(1072,535);wait_for(lambda: len(json.loads(scalar("SELECT value FROM settings WHERE key='queue'") or "[[],0]")[0]) == 1);checks.append("native add to queue")
+                click(400,535);wait_for(lambda: scalar("SELECT count(*) FROM history")>0);checks.append("actual decode/output pipeline through null ALSA sink")
+                key("ctrl+comma");click(500,194);key("Home");key("Down");key("Return")
                 click(330,488);wait_for(lambda: scalar("SELECT value FROM settings WHERE key='appearance-light'")=="true")
                 click(420,652);wait_for(lambda: scalar("SELECT value FROM settings WHERE key='motion-reduced'")=="true");checks.append("native light/reduced-motion preference controls")
                 key("ctrl+slash");key("Escape");key("ctrl+f");input_command(env,"type","--clearmodifiers","Drift");key("Return");assert app.poll() is None;checks.append("keyboard guide/escape/search shortcut sequence remains responsive")
                 key("ctrl+q");assert app.wait(timeout=5)==0;checks.append("keyboard quit and normal worker cleanup")
+            except Exception:
+                diagnostic=args.report.parent
+                diagnostic.mkdir(parents=True,exist_ok=True)
+                try:
+                    snapshot(diagnostic/"desktop-failure.png")
+                    for image in folder.glob("library-*.png"):
+                        __import__("shutil").copy2(image,diagnostic/image.name)
+                except Exception as error:
+                    print("Could not capture diagnostic display:",error)
+                log.flush()
+                (diagnostic/"desktop-failure.log").write_text((folder/"journey.log").read_text())
+                raise
             finally:
                 if app.poll() is None: app.kill();app.wait()
         capture(binary,env,folder/"restart.png",page=11,settings=1)
