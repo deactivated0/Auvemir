@@ -31,9 +31,17 @@ def main():
                 window=wait_for(window_id);input_command(env,"windowsize","--sync",window,1180,780);input_command(env,"windowfocus",window);time.sleep(.4)
                 def key(value): input_command(env,"windowfocus","--sync",window);input_command(env,"key","--clearmodifiers",value);time.sleep(.25)
                 def click(x,y): input_command(env,"windowfocus","--sync",window);input_command(env,"mousemove","--window",window,x,y);time.sleep(.1);input_command(env,"click",1);time.sleep(.25)
+                def snapshot(path):
+                    geometry=input_command(env,"getwindowgeometry","--shell",window)
+                    values=dict(line.split("=",1) for line in geometry.splitlines() if "=" in line)
+                    x,y,w,h=(int(values[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+                    code="from PIL import ImageGrab; import sys; x,y,w,h=map(int,sys.argv[2:]); ImageGrab.grab(xdisplay=__import__('os').environ['DISPLAY']).crop((x,y,x+w,y+h)).save(sys.argv[1])"
+                    subprocess.run([sys.executable,"-c",code,str(path),str(x),str(y),str(w),str(h)],env=env,check=True)
                 key("ctrl+2")
+                snapshot(folder/"library-before-sort.png")
                 # Matte 0.2 layout: 42px controls move sorting and row actions lower.
                 click(470,356);key("Home");key("Down");key("Down");key("Escape");click(450,100)
+                snapshot(folder/"library-after-sort.png")
                 wait_for(lambda: scalar("SELECT value FROM settings WHERE key='library-sort'")=="2");checks.append("native sort control persists artist order")
                 click(1010,535);wait_for(lambda: scalar("SELECT count(*) FROM media WHERE favorite=1")==1);checks.append("native favorite action")
                 click(1065,535);wait_for(lambda: len(json.loads(scalar("SELECT value FROM settings WHERE key='queue'") or "[[],0]")[0]) == 1);checks.append("native add to queue")
@@ -47,8 +55,9 @@ def main():
                 diagnostic=args.report.parent
                 diagnostic.mkdir(parents=True,exist_ok=True)
                 try:
-                    from PIL import ImageGrab
-                    ImageGrab.grab(xdisplay=env["DISPLAY"]).save(diagnostic/"desktop-failure.png")
+                    snapshot(diagnostic/"desktop-failure.png")
+                    for image in folder.glob("library-*.png"):
+                        __import__("shutil").copy2(image,diagnostic/image.name)
                 except Exception as error:
                     print("Could not capture diagnostic display:",error)
                 log.flush()

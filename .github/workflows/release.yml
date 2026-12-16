@@ -20,6 +20,7 @@ jobs:
           - {os: ubuntu-24.04, name: linux-x86_64}
           - {os: ubuntu-24.04-arm, name: linux-aarch64}
           - {os: windows-2025, name: windows-x86_64}
+          - {os: windows-11-arm, name: windows-arm64}
           - {os: macos-15-intel, name: macos-x86_64}
           - {os: macos-15, name: macos-arm64}
     runs-on: ${{ matrix.os }}
@@ -39,8 +40,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco upgrade llvm nsis -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ("${{ runner.arch }}" -ne 'ARM64') {
+            choco upgrade llvm nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Toolchain
         run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
