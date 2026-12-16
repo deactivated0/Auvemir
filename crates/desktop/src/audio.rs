@@ -294,19 +294,29 @@ impl Audio {
     pub fn output_devices() -> Result<Vec<(String, String)>> {
         use cpal::traits::{DeviceTrait, HostTrait};
         let devices = cpal::default_host().output_devices()?;
-        Ok(devices.filter_map(|device| {
-            let id = device.id().ok()?.to_string();
-            let name = device.description().ok()?.name().to_owned();
-            Some((id, name))
-        }).collect())
+        Ok(devices
+            .filter_map(|device| {
+                let id = device.id().ok()?.to_string();
+                let name = device.description().ok()?.name().to_owned();
+                Some((id, name))
+            })
+            .collect())
     }
     pub fn restore_output(&mut self, id: Option<String>) {
         self.output_id = id;
     }
     pub fn set_output(&mut self, id: Option<String>) -> Result<()> {
-        anyhow::ensure!(self.player.is_none() && self.layers.is_empty(), "Stop playback and ambient audio before changing output");
+        anyhow::ensure!(
+            self.player.is_none() && self.layers.is_empty(),
+            "Stop playback and ambient audio before changing output"
+        );
         if let Some(id) = &id {
-            anyhow::ensure!(Self::output_devices()?.iter().any(|(device, _)| device == id), "Audio output is unavailable");
+            anyhow::ensure!(
+                Self::output_devices()?
+                    .iter()
+                    .any(|(device, _)| device == id),
+                "Audio output is unavailable"
+            );
         }
         self.device = None;
         self.output_id = id;
@@ -316,7 +326,8 @@ impl Audio {
         if self.device.is_none() {
             use cpal::traits::{DeviceTrait, HostTrait};
             self.device = Some(if let Some(id) = &self.output_id {
-                let device = cpal::default_host().output_devices()?
+                let device = cpal::default_host()
+                    .output_devices()?
                     .find(|device| device.id().is_ok_and(|value| value.to_string() == *id))
                     .context("Selected audio output is unavailable")?;
                 DeviceSinkBuilder::from_device(device)?.open_stream()?

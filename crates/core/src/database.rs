@@ -175,9 +175,7 @@ impl Store {
         let terms = search.split_whitespace().collect::<Vec<_>>();
         if terms.is_empty()
             || terms.len() > 16
-            || terms
-                .iter()
-                .any(|term| !term.chars().all(char::is_alphanumeric))
+            || terms.iter().any(|term| !term.chars().all(char::is_alphanumeric))
         {
             return self.media_sorted(kind, search, offset, false, MediaSort::Title);
         }
@@ -188,11 +186,7 @@ impl Store {
             .join(" AND ");
         let mut q = self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media_search JOIN media m ON m.rowid=media_search.rowid WHERE media_search MATCH ?1 AND (?2 IS NULL OR m.kind=?2) ORDER BY bm25(media_search,6.0,3.0,2.0,1.0,1.0,1.0),m.id LIMIT 100 OFFSET ?3")?;
         Ok(q.query_map(
-            params![
-                expression,
-                kind.map(|k| k.as_str()),
-                sql_int(offset as u64)?
-            ],
+            params![expression, kind.map(|k| k.as_str()), sql_int(offset as u64)?],
             decode_media,
         )?
         .collect::<rusqlite::Result<_>>()?)
@@ -264,6 +258,13 @@ impl Store {
             .optional()?
             .unwrap_or(0)
             .max(0) as u64)
+    }
+    pub fn progress_with_age(&self, id: &str) -> Result<(u64, u64)> {
+        Ok(self.conn.query_row(
+            "SELECT position_ms,max(0,unixepoch()-updated) FROM progress WHERE media_id=?1",
+            [id],
+            |row| Ok((row.get::<_, i64>(0)?.max(0) as u64, row.get::<_, i64>(1)?.max(0) as u64)),
+        ).optional()?.unwrap_or((0, 0)))
     }
     pub fn save_progress(&self, id: &str, ms: u64) -> Result<()> {
         self.conn.execute("INSERT INTO progress(media_id,position_ms,updated) VALUES(?1,?2,unixepoch()) ON CONFLICT(media_id) DO UPDATE SET position_ms=excluded.position_ms,updated=excluded.updated", params![id,sql_int(ms)?])?;
@@ -761,3 +762,4 @@ mod performance_regression_tests {
         assert!(detail.contains("sync_records_counter"), "{detail}");
     }
 }
+

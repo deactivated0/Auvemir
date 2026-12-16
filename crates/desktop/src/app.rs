@@ -1940,10 +1940,13 @@ impl Worker {
                     self.handle(Command::ConnectCast(address.into()))?;
                 } else if let Some(output) = id.strip_prefix("output:") {
                     let output = url::form_urlencoded::parse(format!("v={output}").as_bytes())
-                        .next().map(|(_, value)| value.into_owned()).unwrap_or_default();
+                        .next()
+                        .map(|(_, value)| value.into_owned())
+                        .unwrap_or_default();
                     let selection = (!output.is_empty()).then_some(output);
                     self.audio.set_output(selection.clone())?;
-                    self.db.set("audio-output", selection.as_deref().unwrap_or(""))?;
+                    self.db
+                        .set("audio-output", selection.as_deref().unwrap_or(""))?;
                     self.collections.clear();
                     self.status = "Audio output selected.".into();
                 } else if let Some(facet) = id.strip_prefix("facet:") {
@@ -3062,10 +3065,19 @@ impl Worker {
                 self.status = "Downloaded audio is ready for offline listening.".into();
             }
             "output-list" => {
-                self.collections = vec![("output:".into(), "System default".into(), "Follow the operating system".into())];
+                self.collections = vec![(
+                    "output:".into(),
+                    "System default".into(),
+                    "Follow the operating system".into(),
+                )];
                 for (id, name) in Audio::output_devices()? {
-                    let encoded = url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
-                    self.collections.push((format!("output:{encoded}"), name, "Audio output".into()));
+                    let encoded =
+                        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
+                    self.collections.push((
+                        format!("output:{encoded}"),
+                        name,
+                        "Audio output".into(),
+                    ));
                 }
                 self.status = "Stop playback and ambient audio before selecting an output.".into();
             }
@@ -3775,11 +3787,11 @@ impl Worker {
         let offset = if let Some(offset) = explicit_offset {
             offset
         } else if m.kind.long_form() && !m.is_remote() {
-            let saved = self.db.progress(&m.id)?;
+            let (saved, age) = self.db.progress_with_age(&m.id)?;
             if m.duration_ms > 0 && saved.saturating_add(1000) >= m.duration_ms {
                 0
             } else {
-                saved
+                smart_resume(saved, age)
             }
         } else {
             0
@@ -4909,6 +4921,16 @@ fn atomic_export(path: &Path, bytes: &[u8]) -> Result<()> {
     f.sync_all()?;
     Ok(())
 }
+fn smart_resume(position_ms: u64, age_seconds: u64) -> u64 {
+    let rewind = match age_seconds {
+        604_800.. => 30_000,
+        86_400.. => 15_000,
+        3_600.. => 5_000,
+        _ => 0,
+    };
+    position_ms.saturating_sub(rewind)
+}
+
 fn kind_for_page(page: i32) -> Option<MediaKind> {
     match page {
         1 => Some(MediaKind::LocalMusic),

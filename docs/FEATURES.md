@@ -4,10 +4,10 @@
 
 | Area | Implemented | Still required |
 |---|---|---|
-| Foundation | Rust core/desktop crates, Slint, SQLite migrations 1–5, bounded commands, lazy services | Stronger supervision/recovery and full lifecycle handling |
+| Foundation | Rust core/desktop crates, Slint, SQLite migrations 1–7, bounded commands, lazy services | Stronger supervision/recovery and full lifecycle handling |
 | Interface | Semantic dark/light desktop and phone layouts, native subtitle motion/reduced motion, grouped settings, home shortcuts, persistent/expanded player, real library views, labeled controls and shortcut guide | Artwork grids, full screen-reader/dynamic-text/device interaction tests and broader virtualization |
-| Library | Incremental resilient imports, atomic metadata/fingerprint batches, progress/cancel, persistent stable sorting, tags, atomic tag editor, embedded/folder artwork, album/artist groups, favorites/literal search, genre/composer/year indexing and browsing | Folder detail, exclusions, watcher, duplicate/stale-file management |
-| Audio | CPAL, native decoding/Opus, bounded recycled PCM, producer-side EQ and pitch-preserving speed, seek/volume, optional local track ReplayGain | Seamless queue gapless transitions, crossfade, output picker, broad hardware profiling |
+| Library | Incremental resilient imports, atomic metadata/fingerprint batches, progress/cancel, persistent stable sorting, tags, atomic tag editor, embedded/folder artwork, album/artist groups, favorites/literal search, genre/composer/year/decade indexing and browsing, full-text search | Folder detail, exclusions, watcher, duplicate/stale-file management |
+| Audio | CPAL, native decoding/Opus, bounded recycled PCM, producer-side EQ and pitch-preserving speed, seek/volume, optional local track ReplayGain and desktop output selection | Seamless queue gapless transitions, crossfade, broad hardware profiling |
 | Formats | 10 native fixtures plus four extended fixtures; optional FFmpeg | Broad real-world corpus, chained/multichannel Ogg Opus and device validation |
 | Online music | Personal servers, authorized URLs, optional Invidious search/trending/direct AAC adapter | Native InnerTube extraction/accounts, full artist/album/playlists/recommendations, provider imports and sync |
 | Servers | Subsonic/Navidrome songs, paged Subsonic/Audiobookshelf/WebDAV/Invidious results, nested WebDAV/Nextcloud folder browsing, Audiobookshelf catalog/book tracks/downloads and playback progress sync | Server bookmark sync, authenticated live validation |
