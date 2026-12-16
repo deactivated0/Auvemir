@@ -848,6 +848,7 @@ impl Worker {
             }
         }
         let mut audio = Audio::new();
+        audio.restore_output(db.setting("audio-output")?.filter(|id| !id.is_empty()));
         audio.dsp.replay_gain.store(
             db.setting("replay-gain")?.as_deref() == Some("true"),
             Ordering::Relaxed,
@@ -1937,6 +1938,14 @@ impl Worker {
                     self.page = 2;
                 } else if let Some(address) = id.strip_prefix("cast:") {
                     self.handle(Command::ConnectCast(address.into()))?;
+                } else if let Some(output) = id.strip_prefix("output:") {
+                    let output = url::form_urlencoded::parse(format!("v={output}").as_bytes())
+                        .next().map(|(_, value)| value.into_owned()).unwrap_or_default();
+                    let selection = (!output.is_empty()).then_some(output);
+                    self.audio.set_output(selection.clone())?;
+                    self.db.set("audio-output", selection.as_deref().unwrap_or(""))?;
+                    self.collections.clear();
+                    self.status = "Audio output selected.".into();
                 } else if let Some(facet) = id.strip_prefix("facet:") {
                     let (field, value) =
                         facet.split_once(':').context("Invalid metadata filter")?;
@@ -3051,6 +3060,14 @@ impl Worker {
                 self.view_dirty = true;
                 self.collections.clear();
                 self.status = "Downloaded audio is ready for offline listening.".into();
+            }
+            "output-list" => {
+                self.collections = vec![("output:".into(), "System default".into(), "Follow the operating system".into())];
+                for (id, name) in Audio::output_devices()? {
+                    let encoded = url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
+                    self.collections.push((format!("output:{encoded}"), name, "Audio output".into()));
+                }
+                self.status = "Stop playback and ambient audio before selecting an output.".into();
             }
             "recommendations" => {
                 self.page = 9;

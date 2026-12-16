@@ -44,7 +44,9 @@ thread_local! {
 fn update_list(ui: &WebWindow) {
     let query = ui.get_query().to_lowercase();
     let rows = TRACKS.with(|tracks| {
-        tracks.borrow().iter()
+        tracks
+            .borrow()
+            .iter()
             .filter(|track| track.title.to_lowercase().contains(&query))
             .map(|track| WebTrack {
                 index: track.index,
@@ -70,21 +72,31 @@ pub fn start() -> Result<(), JsValue> {
     ui.on_clear(|| clear_audio());
     let weak = ui.as_weak();
     ui.on_filter_changed(move || {
-        if let Some(ui) = weak.upgrade() { update_list(&ui); }
+        if let Some(ui) = weak.upgrade() {
+            update_list(&ui);
+        }
     });
     let weak = ui.as_weak();
     let listener = Closure::<dyn FnMut(String)>::new(move |json| {
         let Some(ui) = weak.upgrade() else { return };
-        let Ok(snapshot) = serde_json::from_str::<Snapshot>(&json) else { return };
+        let Ok(snapshot) = serde_json::from_str::<Snapshot>(&json) else {
+            return;
+        };
         let changed = TRACKS.with(|tracks| {
             let mut tracks = tracks.borrow_mut();
             let changed = tracks.len() != snapshot.tracks.len()
-                || tracks.iter().zip(&snapshot.tracks).any(|(a, b)|
-                    a.index != b.index || a.title != b.title || a.source != b.source);
-            if changed { *tracks = snapshot.tracks; }
+                || tracks
+                    .iter()
+                    .zip(&snapshot.tracks)
+                    .any(|(a, b)| a.index != b.index || a.title != b.title || a.source != b.source);
+            if changed {
+                *tracks = snapshot.tracks;
+            }
             changed
         });
-        if changed { update_list(&ui); }
+        if changed {
+            update_list(&ui);
+        }
         ui.set_now_title(snapshot.title.into());
         ui.set_status(snapshot.status.into());
         ui.set_playing(snapshot.playing);
@@ -93,7 +105,8 @@ pub fn start() -> Result<(), JsValue> {
     });
     subscribe(listener.as_ref().unchecked_ref());
     listener.forget();
-    ui.show().map_err(|error| JsValue::from_str(&error.to_string()))?;
+    ui.show()
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
     WINDOW.with(|window| *window.borrow_mut() = Some(ui));
     slint::run_event_loop().map_err(|error| JsValue::from_str(&error.to_string()))
 }

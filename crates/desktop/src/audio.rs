@@ -262,6 +262,7 @@ impl Drop for BufferedAudio {
 
 pub struct Audio {
     device: Option<MixerDeviceSink>,
+    output_id: Option<String>,
     pub player: Option<Player>,
     pub duration_ms: u64,
     pub offset_ms: u64,
@@ -277,6 +278,7 @@ impl Audio {
     pub fn new() -> Self {
         Self {
             device: None,
+            output_id: None,
             player: None,
             duration_ms: 0,
             offset_ms: 0,
@@ -289,11 +291,38 @@ impl Audio {
             speed_origin: 0,
         }
     }
+    pub fn output_devices() -> Result<Vec<(String, String)>> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let devices = cpal::default_host().output_devices()?;
+        Ok(devices.filter_map(|device| {
+            let id = device.id().ok()?.to_string();
+            let name = device.description().ok()?.name().to_owned();
+            Some((id, name))
+        }).collect())
+    }
+    pub fn restore_output(&mut self, id: Option<String>) {
+        self.output_id = id;
+    }
+    pub fn set_output(&mut self, id: Option<String>) -> Result<()> {
+        anyhow::ensure!(self.player.is_none() && self.layers.is_empty(), "Stop playback and ambient audio before changing output");
+        if let Some(id) = &id {
+            anyhow::ensure!(Self::output_devices()?.iter().any(|(device, _)| device == id), "Audio output is unavailable");
+        }
+        self.device = None;
+        self.output_id = id;
+        Ok(())
+    }
     fn mixer(&mut self) -> Result<&rodio::mixer::Mixer> {
         if self.device.is_none() {
-            self.device = Some(
-                DeviceSinkBuilder::open_default_sink().context("No usable audio output device")?,
-            );
+            use cpal::traits::{DeviceTrait, HostTrait};
+            self.device = Some(if let Some(id) = &self.output_id {
+                let device = cpal::default_host().output_devices()?
+                    .find(|device| device.id().is_ok_and(|value| value.to_string() == *id))
+                    .context("Selected audio output is unavailable")?;
+                DeviceSinkBuilder::from_device(device)?.open_stream()?
+            } else {
+                DeviceSinkBuilder::open_default_sink().context("No usable audio output device")?
+            });
         }
         Ok(self.device.as_ref().unwrap().mixer())
     }

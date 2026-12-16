@@ -597,6 +597,16 @@ export component MainWindow inherits Window {
                         Text { text: "Playback"; color: Design.text; font-size: 18px; font-weight: 700; }
                         HorizontalLayout { Text { text: "Playback speed"; color: Design.muted; vertical-alignment: center; } Slider { label: "Playback speed"; enabled: !root.casting; minimum: 0.5; maximum: 2; value <=> root.speed; changed => {root.set-speed(self.value);} } Text { text: round(root.speed * 100)/100 + "×"; color: Design.text; width: 44px; vertical-alignment: center; } }
                         Text { text: "Playback speed preserves pitch."; color: Design.muted; }
+                        if !root.native-mobile: HorizontalLayout { spacing: 8px;
+                            Action { text: "Audio outputs"; triggered => {root.action("output-list");} }
+                            Action { text: "Stop audio"; triggered => {root.action("stop");} }
+                            Rectangle {}
+                        }
+                        if !root.native-mobile: HorizontalLayout { spacing: 8px;
+                            Action { text: "Audio outputs"; triggered => {root.action("output-list");} }
+                            Action { text: "Stop audio"; triggered => {root.action("stop");} }
+                            Rectangle {}
+                        }
                         HorizontalLayout { spacing: 8px;
                             Action { text: root.replay-gain ? "ReplayGain on" : "ReplayGain off"; selected: root.replay-gain; triggered => {root.preference("replay-gain", !root.replay-gain);} }
                             Rectangle {}
