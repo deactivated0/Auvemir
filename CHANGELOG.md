@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+Development changes to interface styling, request handling and playback scheduling.
+
 ## 0.2.0
 
 - Refresh the app with rounded, touch-sized controls and a custom matte playback illustration.

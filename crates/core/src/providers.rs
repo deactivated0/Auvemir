@@ -43,7 +43,7 @@ impl Providers {
             let response = req.send().await;
             match response {
                 Ok(r) if r.status().is_success() => {
-                    let raw: Vec<RadioRecord> = r.json().await?;
+                    let raw: Vec<RadioRecord> = crate::network::json_limited(r, 8 * 1024 * 1024).await?;
                     return Ok(raw
                         .into_iter()
                         .filter(|s| validate_url(&s.url_resolved, false).is_ok())
@@ -98,7 +98,7 @@ impl Providers {
                 .await;
             match response {
                 Ok(r) if r.status().is_success() => {
-                    let raw: Vec<RadioCountRecord> = r.json().await?;
+                    let raw: Vec<RadioCountRecord> = crate::network::json_limited(r, 8 * 1024 * 1024).await?;
                     return Ok(raw
                         .into_iter()
                         .filter(|c| !c.name.trim().is_empty())
@@ -133,7 +133,7 @@ impl Providers {
                 .await;
             match response {
                 Ok(r) if r.status().is_success() => {
-                    let raw: Vec<RadioCountRecord> = r.json().await?;
+                    let raw: Vec<RadioCountRecord> = crate::network::json_limited(r, 8 * 1024 * 1024).await?;
                     return Ok(raw
                         .into_iter()
                         .filter(|t| !t.name.trim().is_empty())
@@ -166,7 +166,7 @@ impl Providers {
                 .append_pair("title", &format!("^{}", s));
         }
         let r = self.client.get(url).send().await?.error_for_status()?;
-        let catalog: BookResponse = r.json().await?;
+        let catalog: BookResponse = crate::network::json_limited(r, 8 * 1024 * 1024).await?;
         Ok(catalog
             .books
             .into_iter()
@@ -247,7 +247,7 @@ impl Providers {
             .send()
             .await?
             .error_for_status()?;
-        let r: Lyrics = r.json().await?;
+        let r: Lyrics = crate::network::json_limited(r, 8 * 1024 * 1024).await?;
         r.synced_lyrics
             .or(r.plain_lyrics)
             .ok_or_else(|| anyhow::anyhow!("No lyrics available for this recording"))

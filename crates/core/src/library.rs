@@ -321,6 +321,8 @@ pub fn read_tags(path: &Path) -> Result<Tags> {
 /// Write a complete tag to a sibling copy, then atomically replace the original.
 /// Other tags, artwork and audio packets are retained by Lofty's container writer.
 pub fn write_tags(path: &Path, tags: &Tags) -> Result<()> {
+    static TAG_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = TAG_WRITES.lock().map_err(|_| anyhow::anyhow!("Tag editor lock failed"))?;
     use anyhow::{bail, ensure};
     use std::io::{Read, Write};
     ensure!(!tags.title.trim().is_empty(), "Track title is required");

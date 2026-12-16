@@ -130,3 +130,22 @@ pub async fn text_limited(client: &reqwest::Client, url: &str, max: usize) -> Re
     }
     Ok(data)
 }
+
+/// Read a bounded JSON response, including responses without Content-Length.
+pub async fn json_limited<T: serde::de::DeserializeOwned>(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<T> {
+    response.error_for_status_ref()?;
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        bail!("Response is too large");
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > limit.saturating_sub(bytes.len()) {
+            bail!("Response is too large");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}

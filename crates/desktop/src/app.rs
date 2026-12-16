@@ -59,7 +59,7 @@ enum Command {
         usize,
         std::result::Result<auvemir_core::servers::ServerPage, String>,
     ),
-    BookTracks(Vec<Media>, Option<auvemir_core::servers::RemoteProgress>),
+    BookTracks(u64, Vec<Media>, Option<auvemir_core::servers::RemoteProgress>),
     RemoteProgressSynced(String, std::result::Result<(), String>),
     EmbeddedChapters(
         String,
@@ -1000,7 +1000,7 @@ impl Worker {
         self.render()?;
         loop {
             let schedule = crate::wake::Schedule {
-                audio_ui: self.playing() || self.recorder.as_ref().is_some_and(|r| !r.paused),
+                audio_ui: self.playing() || self.audio.ended() || self.recorder.as_ref().is_some_and(|r| !r.paused),
                 casting: self.cast.is_some(),
                 sleep: self.sleep,
                 scrobble: (self.services.iter().any(|s| s.enabled) && !self.scrobble_busy)
@@ -1175,7 +1175,7 @@ impl Worker {
             let local_transport = match &cmd {
                 Command::Play(_)
                 | Command::SeekLyric(_, _)
-                | Command::BookTracks(_, _)
+                | Command::BookTracks(_, _, _)
                 | Command::Seek(_)
                 | Command::Speed(_)
                 | Command::ConnectCast(_) => true,
@@ -1414,6 +1414,7 @@ impl Worker {
                 }
             }
             Command::Play(id) => {
+                self.view_generation = self.view_generation.wrapping_add(1);
                 if let Some(m) = self.db.get(&id)?
                     && let Some(server) = self
                         .servers
@@ -1429,11 +1430,13 @@ impl Worker {
                     && self.db.download_path(&id)?.is_none()
                 {
                     let secret = crate::credentials::load(&server.id)?;
+                    self.view_generation = self.view_generation.wrapping_add(1);
+                    let request = self.view_generation;
                     self.status = "Loading book tracks…".into();
                     self.job(async move {
                         let (tracks, progress) =
                             server.expand_book_with_progress(&secret, &m).await?;
-                        Ok(Command::BookTracks(tracks, progress))
+                        Ok(Command::BookTracks(request, tracks, progress))
                     });
                     return Ok(());
                 }
@@ -2226,7 +2229,8 @@ impl Worker {
                 self.view_dirty = true;
                 self.status = format!("{} results from your server.", self.view.len());
             }
-            Command::BookTracks(items, progress) => {
+            Command::BookTracks(request, items, progress) => {
+                if request != self.view_generation { return Ok(()); }
                 self.db.upsert(&items)?;
                 self.page = 3;
                 self.view = items.clone();

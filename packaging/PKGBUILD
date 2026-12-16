@@ -1,5 +1,5 @@
 pkgname=auvemir
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Native music and spoken-audio player'
 arch=('x86_64' 'aarch64')
@@ -19,3 +19,4 @@ package() {
   install -Dm644 packaging/icons/auvemir.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/auvemir.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/auvemir/LICENSE"
 }
+
