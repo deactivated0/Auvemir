@@ -51,15 +51,15 @@ jobs:
       - run: cargo +1.99.0 clippy --locked --release --workspace --all-targets -- -D warnings
       - run: cargo +1.99.0 test --locked --release --workspace
       - run: cargo +1.99.0 build --locked --release -p auvemir -j 2
+      - name: Real window captures
+        if: runner.os == 'Linux'
+        run: python3 tools/capture_screenshots.py target/release/auvemir --output dist/screenshots
       - name: Native desktop journeys and responsive renders
         if: runner.os == 'Linux'
         run: python3 tests/verify_desktop.py target/release/auvemir --report dist/validation/desktop.json
       - name: Native and extended codec fixtures
         if: runner.os == 'Linux'
         run: python3 tests/verify_codecs.py target/release/auvemir --extended --report dist/validation/codecs.json
-      - name: Real window captures
-        if: runner.os == 'Linux'
-        run: python3 tools/capture_screenshots.py target/release/auvemir --output dist/screenshots
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && runner.os == 'Linux'
         with:
