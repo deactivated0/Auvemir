@@ -39,8 +39,8 @@ def main():
                     subprocess.run([sys.executable,"-c",code,str(path),str(x),str(y),str(w),str(h)],env=env,check=True)
                 key("ctrl+2")
                 snapshot(folder/"library-before-sort.png")
-                # Matte 0.2 layout: 42px controls move sorting and row actions lower.
-                click(470,356);key("Home");key("Down");key("Down");key("Escape");click(450,100)
+                # The sort control sits below the metadata browsing toolbar.
+                click(340,414);snapshot(folder/"library-popup.png");key("Home");key("Down");key("Down");key("Return")
                 snapshot(folder/"library-after-sort.png")
                 wait_for(lambda: scalar("SELECT value FROM settings WHERE key='library-sort'")=="2");checks.append("native sort control persists artist order")
                 click(1010,535);wait_for(lambda: scalar("SELECT count(*) FROM media WHERE favorite=1")==1);checks.append("native favorite action")
