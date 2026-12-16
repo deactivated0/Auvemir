@@ -77,7 +77,7 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     let weak = ui.as_weak();
-    let listener = Closure::<dyn FnMut(String)>::new(move |json| {
+    let listener = Closure::<dyn FnMut(String)>::new(move |json: String| {
         let Some(ui) = weak.upgrade() else { return };
         let Ok(snapshot) = serde_json::from_str::<Snapshot>(&json) else {
             return;
