@@ -59,7 +59,11 @@ enum Command {
         usize,
         std::result::Result<auvemir_core::servers::ServerPage, String>,
     ),
-    BookTracks(u64, Vec<Media>, Option<auvemir_core::servers::RemoteProgress>),
+    BookTracks(
+        u64,
+        Vec<Media>,
+        Option<auvemir_core::servers::RemoteProgress>,
+    ),
     RemoteProgressSynced(String, std::result::Result<(), String>),
     EmbeddedChapters(
         String,
@@ -1000,7 +1004,9 @@ impl Worker {
         self.render()?;
         loop {
             let schedule = crate::wake::Schedule {
-                audio_ui: self.playing() || self.audio.ended() || self.recorder.as_ref().is_some_and(|r| !r.paused),
+                audio_ui: self.playing()
+                    || self.audio.ended()
+                    || self.recorder.as_ref().is_some_and(|r| !r.paused),
                 casting: self.cast.is_some(),
                 sleep: self.sleep,
                 scrobble: (self.services.iter().any(|s| s.enabled) && !self.scrobble_busy)
@@ -2230,7 +2236,9 @@ impl Worker {
                 self.status = format!("{} results from your server.", self.view.len());
             }
             Command::BookTracks(request, items, progress) => {
-                if request != self.view_generation { return Ok(()); }
+                if request != self.view_generation {
+                    return Ok(());
+                }
                 self.db.upsert(&items)?;
                 self.page = 3;
                 self.view = items.clone();
