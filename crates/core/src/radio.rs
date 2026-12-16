@@ -55,3 +55,71 @@ pub fn write_m3u(stations: &[Station]) -> String {
     }
     out
 }
+
+/// Resolve ordinary M3U and PLS playlists without following file URLs.
+pub fn stream_candidates(
+    text: &str,
+    base: &url::Url,
+    allow_local: bool,
+) -> Result<Vec<url::Url>> {
+    ensure!(text.len() <= 256 * 1024, "Stream playlist exceeds 256 KiB");
+    ensure!(
+        !text.lines().any(|line| line.trim().starts_with("#EXT-X-")),
+        "HLS streams require an HLS-capable decoder"
+    );
+    let mut urls = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        let value = if line.to_ascii_lowercase().starts_with("file") && line.contains('=') {
+            let (key, value) = line.split_once('=').unwrap();
+            if !key[4..].chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            value.trim()
+        } else if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with('[')
+            || line.to_ascii_lowercase().starts_with("title")
+            || line.to_ascii_lowercase().starts_with("length")
+            || line.to_ascii_lowercase().starts_with("numberofentries=")
+            || line.to_ascii_lowercase().starts_with("version=")
+        {
+            continue;
+        } else {
+            line
+        };
+        if let Ok(joined) = base.join(value)
+            && let Ok(url) = crate::network::validate_url(joined.as_str(), allow_local)
+            && !urls.contains(&url)
+        {
+            urls.push(url);
+            if urls.len() == 32 {
+                break;
+            }
+        }
+    }
+    ensure!(!urls.is_empty(), "Playlist has no supported audio URLs");
+    Ok(urls)
+}
+
+pub async fn resolve_stream(
+    client: &reqwest::Client,
+    mut url: url::Url,
+    allow_local: bool,
+) -> Result<url::Url> {
+    for _ in 0..3 {
+        let path = url.path().to_ascii_lowercase();
+        if !path.ends_with(".m3u") && !path.ends_with(".pls") && !path.ends_with(".m3u8") {
+            return Ok(url);
+        }
+        let mut response = client.get(url.clone()).send().await?.error_for_status()?;
+        let base = response.url().clone();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(chunk.len() <= (256 * 1024usize).saturating_sub(bytes.len()), "Stream playlist exceeds 256 KiB");
+            bytes.extend_from_slice(&chunk);
+        }
+        let candidates = stream_candidates(&String::from_utf8_lossy(&bytes), &base, allow_local)?;
+        url = candidates.into_iter().next().unwrap();
+    }
+    anyhow::bail!("Stream playlist nesting is too deep")
+}

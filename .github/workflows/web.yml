@@ -23,6 +23,8 @@ jobs:
         run: |
           cargo +1.99.0 fmt --check
           node --check web_audio.js
+          npm test
+          cargo +1.99.0 fetch --locked
       - name: Build browser package
         working-directory: platforms/web
         run: |

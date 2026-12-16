@@ -80,6 +80,7 @@ enum Command {
     Feed(String, String, MediaKind, Vec<Media>),
     Prepared(u64, Media, u64, Prepared),
     PrepareFailed(u64, String),
+    RadioRetry(u64),
     RoomAction(String, String),
     RoomReady(u64, std::result::Result<crate::rooms::Connection, String>),
     RoomWake(u64),
@@ -511,6 +512,8 @@ struct Worker {
     metadata_results: Vec<auvemir_core::metadata::Candidate>,
     reference_searches: Vec<auvemir_core::metadata::ReferenceSong>,
     generation: u64,
+    radio_retry_id: Option<String>,
+    radio_retries: u8,
     scan_cancel: Arc<AtomicBool>,
     sleep: Option<Instant>,
     recorder: Option<Recorder>,
@@ -967,6 +970,8 @@ impl Worker {
             metadata_results: Vec::new(),
             reference_searches: Vec::new(),
             generation: 0,
+            radio_retry_id: None,
+            radio_retries: 0,
             scan_cancel: Arc::new(AtomicBool::new(false)),
             sleep: None,
             recorder: None,
@@ -1380,8 +1385,16 @@ impl Worker {
             Command::RoomWake(g) => {
                 let _ = g == self.rooms.generation;
             }
+            Command::RadioRetry(g) => {
+                if g == self.generation && self.radio_retry_id.is_some() {
+                    self.begin_play(Some(0))?;
+                }
+            }
             Command::PrepareFailed(g, error) => {
                 if g == self.generation {
+                    if self.radio_retry_id.is_some() && self.schedule_radio_retry() {
+                        return Ok(());
+                    }
                     self.rooms.loading = None;
                     if self.rooms.following {
                         self.audio.pause();
@@ -1442,6 +1455,8 @@ impl Worker {
                 }
             }
             Command::Play(id) => {
+                self.radio_retry_id = None;
+                self.radio_retries = 0;
                 self.view_generation = self.view_generation.wrapping_add(1);
                 if let Some(m) = self.db.get(&id)?
                     && let Some(server) = self
@@ -1940,13 +1955,10 @@ impl Worker {
                     self.handle(Command::ConnectCast(address.into()))?;
                 } else if let Some(output) = id.strip_prefix("output:") {
                     let output = url::form_urlencoded::parse(format!("v={output}").as_bytes())
-                        .next()
-                        .map(|(_, value)| value.into_owned())
-                        .unwrap_or_default();
+                        .next().map(|(_, value)| value.into_owned()).unwrap_or_default();
                     let selection = (!output.is_empty()).then_some(output);
                     self.audio.set_output(selection.clone())?;
-                    self.db
-                        .set("audio-output", selection.as_deref().unwrap_or(""))?;
+                    self.db.set("audio-output", selection.as_deref().unwrap_or(""))?;
                     self.collections.clear();
                     self.status = "Audio output selected.".into();
                 } else if let Some(facet) = id.strip_prefix("facet:") {
@@ -2080,6 +2092,7 @@ impl Worker {
                 if min > 1440 {
                     bail!("Sleep timer maximum is 1440 minutes");
                 }
+                self.audio.set_fade(1.);
                 self.sleep = if min == 0 {
                     None
                 } else {
@@ -3065,19 +3078,10 @@ impl Worker {
                 self.status = "Downloaded audio is ready for offline listening.".into();
             }
             "output-list" => {
-                self.collections = vec![(
-                    "output:".into(),
-                    "System default".into(),
-                    "Follow the operating system".into(),
-                )];
+                self.collections = vec![("output:".into(), "System default".into(), "Follow the operating system".into())];
                 for (id, name) in Audio::output_devices()? {
-                    let encoded =
-                        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
-                    self.collections.push((
-                        format!("output:{encoded}"),
-                        name,
-                        "Audio output".into(),
-                    ));
+                    let encoded = url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
+                    self.collections.push((format!("output:{encoded}"), name, "Audio output".into()));
                 }
                 self.status = "Stop playback and ambient audio before selecting an output.".into();
             }
@@ -3753,12 +3757,38 @@ impl Worker {
         }
         Ok(())
     }
+    fn schedule_radio_retry(&mut self) -> bool {
+        let Some(media) = self.queue.current() else { return false };
+        if media.kind != MediaKind::Radio || self.cast.is_some() {
+            return false;
+        }
+        if self.radio_retry_id.as_deref() != Some(media.id.as_str()) {
+            self.radio_retry_id = Some(media.id.clone());
+            self.radio_retries = 0;
+        }
+        if self.radio_retries >= 3 {
+            return false;
+        }
+        self.radio_retries += 1;
+        let delay = 1u64 << (self.radio_retries - 1);
+        let generation = self.generation;
+        self.status = format!("Radio disconnected. Reconnecting in {delay}s…");
+        self.job(async move {
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            Ok(Command::RadioRetry(generation))
+        });
+        true
+    }
     fn begin_play(&mut self, explicit_offset: Option<u64>) -> Result<()> {
         let mut m = self
             .queue
             .current()
             .cloned()
             .context("Choose a track from your library first")?;
+        if self.radio_retry_id.as_deref() != Some(m.id.as_str()) {
+            self.radio_retry_id = None;
+            self.radio_retries = 0;
+        }
         if self
             .current
             .as_ref()
@@ -4096,10 +4126,15 @@ impl Worker {
                 });
             }
         }
+        if let Some(deadline) = self.sleep {
+            let remaining = deadline.saturating_duration_since(Instant::now()).as_secs_f32();
+            self.audio.set_fade((remaining / 30.).min(1.));
+        }
         if self.sleep.is_some_and(|s| Instant::now() >= s) {
             self.leave_room();
             self.persist()?;
             self.audio.stop_all();
+            self.audio.set_fade(1.);
             self.transport.stop();
             self.layer_generation = self.layer_generation.wrapping_add(1);
             if let Some(cast) = &self.cast {
@@ -4121,7 +4156,9 @@ impl Worker {
             self.persist()?;
             self.cast_status.finished = false;
             self.listen = None;
-            if !self.rooms.following && self.queue.advance(true) {
+            if self.schedule_radio_retry() {
+                self.audio.stop();
+            } else if !self.rooms.following && self.queue.advance(true) {
                 self.audio.stop();
                 self.begin_play(Some(0))?;
             } else {

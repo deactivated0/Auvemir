@@ -28,3 +28,18 @@ fn radio_import_rejects_local_files_and_credentials() {
     }
     assert!(parse_m3u("#EXTM3U\n#comment\n").unwrap().is_empty());
 }
+
+#[test]
+fn remote_playlists_resolve_relative_urls_and_reject_unsafe_entries() {
+    use auvemir_core::radio::stream_candidates;
+    let base = url::Url::parse("https://radio.example.org/list.pls").unwrap();
+    let urls = stream_candidates(
+        "[playlist]\nFile1=live.mp3\nFile2=file:///etc/passwd\nFile3=https://other.example.org/stream\n",
+        &base,
+        false,
+    )
+    .unwrap();
+    assert_eq!(urls.len(), 2);
+    assert_eq!(urls[0].as_str(), "https://radio.example.org/live.mp3");
+    assert!(stream_candidates("#EXTM3U\n#EXT-X-TARGETDURATION:6\nsegment.ts", &base, false).is_err());
+}

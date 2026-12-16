@@ -66,3 +66,20 @@ jobs:
             dist/validation
             dist/screenshots
           if-no-files-found: ignore
+  format-preview:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt
+      - name: Format source and refresh dependency locks
+        run: |
+          cargo +1.99.0 fmt --all
+          cargo +1.99.0 fmt --manifest-path platforms/web/Cargo.toml
+          cargo +1.99.0 update
+          cargo +1.99.0 update --manifest-path platforms/web/Cargo.toml
+          cargo +1.99.0 search rusqlite --limit 3
+          tar -czf /tmp/auvemir-formatted.tar.gz Cargo.lock platforms/web/Cargo.lock crates/core/src crates/core/tests crates/desktop/src platforms/web/src
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: formatted-source
+          path: /tmp/auvemir-formatted.tar.gz

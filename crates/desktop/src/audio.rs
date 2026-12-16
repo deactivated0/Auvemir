@@ -50,6 +50,11 @@ pub async fn prepare_config(
             Some(c) => c,
             None => auvemir_core::network::client(local)?,
         };
+        let url = if media.kind == auvemir_core::model::MediaKind::Radio {
+            auvemir_core::radio::resolve_stream(&client, url, local).await?
+        } else {
+            url
+        };
         let stream = HttpStream::new(client, url).await?;
         let reader = StreamDownload::from_stream(
             stream,
@@ -267,6 +272,7 @@ pub struct Audio {
     pub duration_ms: u64,
     pub offset_ms: u64,
     pub volume: f32,
+    fade: f32,
     pub speed: f32,
     layers: HashMap<String, Player>,
     layer_volumes: HashMap<String, f32>,
@@ -283,6 +289,7 @@ impl Audio {
             duration_ms: 0,
             offset_ms: 0,
             volume: 0.8,
+            fade: 1.,
             speed: 1.0,
             layers: HashMap::new(),
             layer_volumes: HashMap::new(),
@@ -294,29 +301,19 @@ impl Audio {
     pub fn output_devices() -> Result<Vec<(String, String)>> {
         use cpal::traits::{DeviceTrait, HostTrait};
         let devices = cpal::default_host().output_devices()?;
-        Ok(devices
-            .filter_map(|device| {
-                let id = device.id().ok()?.to_string();
-                let name = device.description().ok()?.name().to_owned();
-                Some((id, name))
-            })
-            .collect())
+        Ok(devices.filter_map(|device| {
+            let id = device.id().ok()?.to_string();
+            let name = device.description().ok()?.name().to_owned();
+            Some((id, name))
+        }).collect())
     }
     pub fn restore_output(&mut self, id: Option<String>) {
         self.output_id = id;
     }
     pub fn set_output(&mut self, id: Option<String>) -> Result<()> {
-        anyhow::ensure!(
-            self.player.is_none() && self.layers.is_empty(),
-            "Stop playback and ambient audio before changing output"
-        );
+        anyhow::ensure!(self.player.is_none() && self.layers.is_empty(), "Stop playback and ambient audio before changing output");
         if let Some(id) = &id {
-            anyhow::ensure!(
-                Self::output_devices()?
-                    .iter()
-                    .any(|(device, _)| device == id),
-                "Audio output is unavailable"
-            );
+            anyhow::ensure!(Self::output_devices()?.iter().any(|(device, _)| device == id), "Audio output is unavailable");
         }
         self.device = None;
         self.output_id = id;
@@ -326,8 +323,7 @@ impl Audio {
         if self.device.is_none() {
             use cpal::traits::{DeviceTrait, HostTrait};
             self.device = Some(if let Some(id) = &self.output_id {
-                let device = cpal::default_host()
-                    .output_devices()?
+                let device = cpal::default_host().output_devices()?
                     .find(|device| device.id().is_ok_and(|value| value.to_string() == *id))
                     .context("Selected audio output is unavailable")?;
                 DeviceSinkBuilder::from_device(device)?.open_stream()?
@@ -345,7 +341,7 @@ impl Audio {
         if !playing {
             player.pause();
         }
-        player.set_volume(self.volume);
+        player.set_volume(self.volume * self.fade);
         p.settings.set_tempo(self.speed);
         for (i, g) in self.dsp.gains().iter().enumerate() {
             p.settings.set_gain(i, *g);
@@ -405,13 +401,21 @@ impl Audio {
                 })
                 .unwrap_or(0)
     }
+    pub fn set_fade(&mut self, fade: f32) {
+        let fade = fade.clamp(0., 1.);
+        if self.fade == fade || ((self.fade - fade).abs() < 0.01 && fade != 0. && fade != 1.) {
+            return;
+        }
+        self.fade = fade;
+        self.set_volume(self.volume);
+    }
     pub fn set_volume(&mut self, v: f32) {
         self.volume = v.clamp(0.0, 1.0);
         if let Some(p) = &self.player {
-            p.set_volume(self.volume);
+            p.set_volume(self.volume * self.fade);
         }
         for (id, p) in &self.layers {
-            p.set_volume(self.volume * self.layer_volumes.get(id).copied().unwrap_or(0.25));
+            p.set_volume(self.volume * self.fade * self.layer_volumes.get(id).copied().unwrap_or(0.25));
         }
     }
     pub fn set_speed(&mut self, v: f32) {
@@ -478,7 +482,7 @@ impl Audio {
         if !playing {
             player.pause();
         }
-        player.set_volume(self.volume * self.layer_volumes.get(&id).copied().unwrap_or(0.25));
+        player.set_volume(self.volume * self.fade * self.layer_volumes.get(&id).copied().unwrap_or(0.25));
         player.append(p.source);
         self.layers.insert(id, player);
         Ok(())
@@ -489,7 +493,7 @@ impl Audio {
             return Ok(false);
         }
         let player = Player::connect_new(self.mixer()?);
-        player.set_volume(self.volume * self.layer_volumes.get(kind).copied().unwrap_or(0.25));
+        player.set_volume(self.volume * self.fade * self.layer_volumes.get(kind).copied().unwrap_or(0.25));
         player.append(Noise {
             seed: 0xa1b2c3d4,
             kind: kind.to_owned(),
