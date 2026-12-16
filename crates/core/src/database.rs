@@ -99,7 +99,10 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    pub fn save_missing_facets(&mut self, facets: &[(String, crate::library::Facets)]) -> Result<()> {
+    pub fn save_missing_facets(
+        &mut self,
+        facets: &[(String, crate::library::Facets)],
+    ) -> Result<()> {
         let tx = self.conn.transaction()?;
         let mut q = tx.prepare_cached("INSERT OR IGNORE INTO media_facets(media_id,genre,composer,year) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM media WHERE id=?1)")?;
         for (id, f) in facets {
@@ -118,14 +121,25 @@ impl Store {
     pub fn facet_groups(&self, kind: MediaKind, field: &str) -> Result<Vec<(String, u64)>> {
         let field = facet_column(field)?;
         let mut q = self.conn.prepare(&format!("SELECT CAST(f.{field} AS TEXT),COUNT(*) FROM media_facets f JOIN media m ON m.id=f.media_id WHERE m.kind=?1 AND f.{field} IS NOT NULL AND CAST(f.{field} AS TEXT)<>'' GROUP BY f.{field} COLLATE NOCASE ORDER BY f.{field} COLLATE NOCASE LIMIT 500"))?;
-        Ok(q.query_map([kind.as_str()], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?
-            .collect::<rusqlite::Result<_>>()?)
+        Ok(q.query_map([kind.as_str()], |r| {
+            Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
     }
-    pub fn facet_items(&self, kind: MediaKind, field: &str, value: &str, offset: usize) -> Result<Vec<Media>> {
+    pub fn facet_items(
+        &self,
+        kind: MediaKind,
+        field: &str,
+        value: &str,
+        offset: usize,
+    ) -> Result<Vec<Media>> {
         let field = facet_column(field)?;
         let mut q = self.conn.prepare(&format!("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN media_facets f ON f.media_id=m.id WHERE m.kind=?1 AND CAST(f.{field} AS TEXT)=?2 COLLATE NOCASE ORDER BY m.album COLLATE NOCASE,m.track_number,m.id LIMIT 100 OFFSET ?3"))?;
-        Ok(q.query_map(params![kind.as_str(), value, sql_int(offset as u64)?], decode_media)?
-            .collect::<rusqlite::Result<_>>()?)
+        Ok(q.query_map(
+            params![kind.as_str(), value, sql_int(offset as u64)?],
+            decode_media,
+        )?
+        .collect::<rusqlite::Result<_>>()?)
     }
     pub fn media(
         &self,

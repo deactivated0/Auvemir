@@ -134,7 +134,7 @@ pub fn scan_batched(
             result = Scanned {
                 items: vec![],
                 fingerprints: vec![],
-        facets: vec![],
+                facets: vec![],
                 errors: vec![],
             };
         }
@@ -268,15 +268,26 @@ fn read_media_internal(
 
 /// Read a bounded ReplayGain track multiplier from local tags.
 pub fn replay_gain(path: &Path) -> Option<f32> {
-    let file = Probe::open(path).ok()?.guess_file_type().ok()?.read().ok()?;
+    let file = Probe::open(path)
+        .ok()?
+        .guess_file_type()
+        .ok()?
+        .read()
+        .ok()?;
     let tag = file.primary_tag().or_else(|| file.first_tag())?;
     let gain = tag.get_string(lofty::tag::ItemKey::ReplayGainTrackGain)?;
-    let db = gain.trim().trim_end_matches("dB").trim().parse::<f32>().ok()?;
+    let db = gain
+        .trim()
+        .trim_end_matches("dB")
+        .trim()
+        .parse::<f32>()
+        .ok()?;
     if !db.is_finite() || !(-60.0..=24.0).contains(&db) {
         return None;
     }
     let mut multiplier = 10f32.powf(db / 20.);
-    if let Some(peak) = tag.get_string(lofty::tag::ItemKey::ReplayGainTrackPeak)
+    if let Some(peak) = tag
+        .get_string(lofty::tag::ItemKey::ReplayGainTrackPeak)
         .and_then(|value| value.trim().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.)
     {

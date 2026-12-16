@@ -1432,9 +1432,9 @@ impl Worker {
                     && let Ok(providers) = self.providers()
                 {
                     self.status = "Loading the US podcast chart…".into();
-                    self.view_job(
-                        async move { Ok(Command::Catalog(providers.podcast_chart("us").await?)) },
-                    );
+                    self.view_job(async move {
+                        Ok(Command::Catalog(providers.podcast_chart("us").await?))
+                    });
                 }
             }
             Command::Play(id) => {
@@ -1600,10 +1600,8 @@ impl Worker {
             }
             Command::OpenFile(path) => {
                 let path = PathBuf::from(path).canonicalize()?;
-                let (m, facets) = auvemir_core::library::read_media_with_facets(
-                    &path,
-                    MediaKind::LocalMusic,
-                )?;
+                let (m, facets) =
+                    auvemir_core::library::read_media_with_facets(&path, MediaKind::LocalMusic)?;
                 self.db.upsert(std::slice::from_ref(&m))?;
                 self.db.save_facets(&[(m.id.clone(), facets)])?;
                 self.page = 1;
@@ -1936,7 +1934,8 @@ impl Worker {
                 } else if let Some(address) = id.strip_prefix("cast:") {
                     self.handle(Command::ConnectCast(address.into()))?;
                 } else if let Some(facet) = id.strip_prefix("facet:") {
-                    let (field, value) = facet.split_once(':').context("Invalid metadata filter")?;
+                    let (field, value) =
+                        facet.split_once(':').context("Invalid metadata filter")?;
                     let value = url::form_urlencoded::parse(format!("v={value}").as_bytes())
                         .next()
                         .map(|(_, v)| v.into_owned())
@@ -2564,15 +2563,17 @@ impl Worker {
                 self.status = "Saving tags…".into();
                 self.job(async move {
                     let (media, facets) = {
-                        tokio::task::spawn_blocking(move || -> Result<(Media, auvemir_core::library::Facets)> {
-                            let path = Path::new(&m.location);
-                            auvemir_core::library::write_tags(path, &tags)?;
-                            let (mut updated, facets) =
-                                auvemir_core::library::read_media_with_facets(path, m.kind)?;
-                            updated.favorite = m.favorite;
-                            updated.artwork = m.artwork;
-                            Ok((updated, facets))
-                        })
+                        tokio::task::spawn_blocking(
+                            move || -> Result<(Media, auvemir_core::library::Facets)> {
+                                let path = Path::new(&m.location);
+                                auvemir_core::library::write_tags(path, &tags)?;
+                                let (mut updated, facets) =
+                                    auvemir_core::library::read_media_with_facets(path, m.kind)?;
+                                updated.favorite = m.favorite;
+                                updated.artwork = m.artwork;
+                                Ok((updated, facets))
+                            },
+                        )
                         .await??
                     };
                     Ok(Command::Tagged(media, facets))
@@ -2601,7 +2602,9 @@ impl Worker {
                     self.show_facets(kind, &field)?;
                 }
                 self.status = match errors {
-                    Ok(errors) => format!("Metadata indexing finished. {errors} files could not be read."),
+                    Ok(errors) => {
+                        format!("Metadata indexing finished. {errors} files could not be read.")
+                    }
                     Err(error) => format!("Metadata indexing failed: {error}"),
                 };
             }
@@ -3147,7 +3150,11 @@ impl Worker {
                     (MediaKind::Audiobook, "group_id")
                 } else {
                     (
-                        if a == "authors" { MediaKind::Audiobook } else { MediaKind::LocalMusic },
+                        if a == "authors" {
+                            MediaKind::Audiobook
+                        } else {
+                            MediaKind::LocalMusic
+                        },
                         if a == "albums" { "album" } else { "artist" },
                     )
                 };
@@ -4091,12 +4098,18 @@ impl Worker {
         self.facet_filter = None;
         self.facet_browse = Some((kind, field.to_owned()));
         self.offset = 0;
-        self.collections = self.db.facet_groups(kind, field)?
+        self.collections = self
+            .db
+            .facet_groups(kind, field)?
             .into_iter()
             .map(|(value, count)| {
-                let encoded = url::form_urlencoded::byte_serialize(value.as_bytes())
-                    .collect::<String>();
-                (format!("facet:{field}:{encoded}"), value, format!("{count} items"))
+                let encoded =
+                    url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
+                (
+                    format!("facet:{field}:{encoded}"),
+                    value,
+                    format!("{count} items"),
+                )
             })
             .collect();
         self.view.clear();
@@ -4142,7 +4155,10 @@ impl Worker {
                     }
                 }
                 Ok(errors)
-            }).await.map_err(|error| error.to_string()).and_then(|r| r.map_err(|error| error.to_string()));
+            })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|r| r.map_err(|error| error.to_string()));
             Ok(Command::FacetsFinished(errors))
         });
     }
@@ -4167,7 +4183,11 @@ impl Worker {
             self.db.facet_items(*kind, field, value, self.offset)?
         } else {
             self.db.media_sorted(
-                if self.page == 9 { self.search_kind } else { kind_for_page(self.page) },
+                if self.page == 9 {
+                    self.search_kind
+                } else {
+                    kind_for_page(self.page)
+                },
                 &self.query,
                 self.offset,
                 self.page == 10,

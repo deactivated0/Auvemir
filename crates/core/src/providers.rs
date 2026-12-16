@@ -21,7 +21,13 @@ impl Providers {
     pub async fn radio_trending(&self) -> Result<Vec<Station>> {
         self.radio_ordered("", "", "", "clicktrend").await
     }
-    async fn radio_ordered(&self, name: &str, country: &str, tag: &str, order: &str) -> Result<Vec<Station>> {
+    async fn radio_ordered(
+        &self,
+        name: &str,
+        country: &str,
+        tag: &str,
+        order: &str,
+    ) -> Result<Vec<Station>> {
         let mut last = None;
         for host in [
             "de1.api.radio-browser.info",
@@ -169,8 +175,7 @@ impl Providers {
         ]);
         let s = search.trim();
         if let Some(genre_id) = s.strip_prefix("genre:") {
-            url.query_pairs_mut()
-                .append_pair("genre", genre_id.trim());
+            url.query_pairs_mut().append_pair("genre", genre_id.trim());
         } else if let Some(author) = s.strip_prefix("author:") {
             url.query_pairs_mut().append_pair("author", author.trim());
         } else if !s.is_empty() {
@@ -251,7 +256,9 @@ impl Providers {
         if country.len() != 2 || !country.bytes().all(|c| c.is_ascii_lowercase()) {
             bail!("Use a two-letter lowercase country code");
         }
-        let chart = format!("https://rss.marketingtools.apple.com/api/v2/{country}/podcasts/top/50/podcasts.json");
+        let chart = format!(
+            "https://rss.marketingtools.apple.com/api/v2/{country}/podcasts/top/50/podcasts.json"
+        );
         let bytes = text_limited(&self.client, &chart, 2 * 1024 * 1024).await?;
         let data: serde_json::Value = serde_json::from_slice(&bytes)?;
         let ids = data["feed"]["results"]
@@ -275,21 +282,32 @@ impl Providers {
         let data: serde_json::Value = serde_json::from_slice(&bytes)?;
         let mut by_id = std::collections::HashMap::new();
         for row in data["results"].as_array().into_iter().flatten() {
-            let Some(id) = row["collectionId"].as_u64().or_else(|| row["trackId"].as_u64()) else {
+            let Some(id) = row["collectionId"]
+                .as_u64()
+                .or_else(|| row["trackId"].as_u64())
+            else {
                 continue;
             };
-            let Some(feed) = row["feedUrl"].as_str() else { continue };
+            let Some(feed) = row["feedUrl"].as_str() else {
+                continue;
+            };
             if validate_url(feed, false).is_err() {
                 continue;
             }
-            by_id.insert(id.to_string(), CatalogBook {
-                id: stable_id("podcast-directory", feed),
-                title: row["collectionName"].as_str().unwrap_or("Podcast").into(),
-                author: row["artistName"].as_str().unwrap_or("").into(),
-                language: "Podcast".into(),
-                feed_url: feed.into(),
-                cover: row["artworkUrl600"].as_str().or_else(|| row["artworkUrl100"].as_str()).map(str::to_owned),
-            });
+            by_id.insert(
+                id.to_string(),
+                CatalogBook {
+                    id: stable_id("podcast-directory", feed),
+                    title: row["collectionName"].as_str().unwrap_or("Podcast").into(),
+                    author: row["artistName"].as_str().unwrap_or("").into(),
+                    language: "Podcast".into(),
+                    feed_url: feed.into(),
+                    cover: row["artworkUrl600"]
+                        .as_str()
+                        .or_else(|| row["artworkUrl100"].as_str())
+                        .map(str::to_owned),
+                },
+            );
         }
         Ok(ids.into_iter().filter_map(|id| by_id.remove(&id)).collect())
     }

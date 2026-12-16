@@ -134,7 +134,8 @@ fn buffer(
                         finished = true;
                         processor.flush();
                     } else {
-                        if replay_gain != 1. && worker_settings.replay_gain.load(Ordering::Relaxed) {
+                        if replay_gain != 1. && worker_settings.replay_gain.load(Ordering::Relaxed)
+                        {
                             for sample in &mut input {
                                 *sample = (*sample * replay_gain).clamp(-1., 1.);
                             }

@@ -30,9 +30,18 @@ fn metadata_groups_and_literal_search_are_scoped_and_persistent() {
         vec![book]
     );
     assert_eq!(
-        db.media_sorted(Some(MediaKind::LocalMusic), "%_", 0, false, MediaSort::Title)
-            .unwrap(),
+        db.media_sorted(
+            Some(MediaKind::LocalMusic),
+            "%_",
+            0,
+            false,
+            MediaSort::Title
+        )
+        .unwrap(),
         vec![music]
     );
-    assert!(db.facet_groups(MediaKind::LocalMusic, "year; DROP TABLE media").is_err());
+    assert!(
+        db.facet_groups(MediaKind::LocalMusic, "year; DROP TABLE media")
+            .is_err()
+    );
 }
