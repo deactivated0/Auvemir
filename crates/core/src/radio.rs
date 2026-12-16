@@ -57,11 +57,7 @@ pub fn write_m3u(stations: &[Station]) -> String {
 }
 
 /// Resolve ordinary M3U and PLS playlists without following file URLs.
-pub fn stream_candidates(
-    text: &str,
-    base: &url::Url,
-    allow_local: bool,
-) -> Result<Vec<url::Url>> {
+pub fn stream_candidates(text: &str, base: &url::Url, allow_local: bool) -> Result<Vec<url::Url>> {
     ensure!(text.len() <= 256 * 1024, "Stream playlist exceeds 256 KiB");
     ensure!(
         !text.lines().any(|line| line.trim().starts_with("#EXT-X-")),
@@ -115,7 +111,10 @@ pub async fn resolve_stream(
         let base = response.url().clone();
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await? {
-            ensure!(chunk.len() <= (256 * 1024usize).saturating_sub(bytes.len()), "Stream playlist exceeds 256 KiB");
+            ensure!(
+                chunk.len() <= (256 * 1024usize).saturating_sub(bytes.len()),
+                "Stream playlist exceeds 256 KiB"
+            );
             bytes.extend_from_slice(&chunk);
         }
         let candidates = stream_candidates(&String::from_utf8_lossy(&bytes), &base, allow_local)?;

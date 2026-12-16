@@ -1955,10 +1955,13 @@ impl Worker {
                     self.handle(Command::ConnectCast(address.into()))?;
                 } else if let Some(output) = id.strip_prefix("output:") {
                     let output = url::form_urlencoded::parse(format!("v={output}").as_bytes())
-                        .next().map(|(_, value)| value.into_owned()).unwrap_or_default();
+                        .next()
+                        .map(|(_, value)| value.into_owned())
+                        .unwrap_or_default();
                     let selection = (!output.is_empty()).then_some(output);
                     self.audio.set_output(selection.clone())?;
-                    self.db.set("audio-output", selection.as_deref().unwrap_or(""))?;
+                    self.db
+                        .set("audio-output", selection.as_deref().unwrap_or(""))?;
                     self.collections.clear();
                     self.status = "Audio output selected.".into();
                 } else if let Some(facet) = id.strip_prefix("facet:") {
@@ -3078,10 +3081,19 @@ impl Worker {
                 self.status = "Downloaded audio is ready for offline listening.".into();
             }
             "output-list" => {
-                self.collections = vec![("output:".into(), "System default".into(), "Follow the operating system".into())];
+                self.collections = vec![(
+                    "output:".into(),
+                    "System default".into(),
+                    "Follow the operating system".into(),
+                )];
                 for (id, name) in Audio::output_devices()? {
-                    let encoded = url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
-                    self.collections.push((format!("output:{encoded}"), name, "Audio output".into()));
+                    let encoded =
+                        url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
+                    self.collections.push((
+                        format!("output:{encoded}"),
+                        name,
+                        "Audio output".into(),
+                    ));
                 }
                 self.status = "Stop playback and ambient audio before selecting an output.".into();
             }
@@ -3758,7 +3770,9 @@ impl Worker {
         Ok(())
     }
     fn schedule_radio_retry(&mut self) -> bool {
-        let Some(media) = self.queue.current() else { return false };
+        let Some(media) = self.queue.current() else {
+            return false;
+        };
         if media.kind != MediaKind::Radio || self.cast.is_some() {
             return false;
         }
@@ -4127,7 +4141,9 @@ impl Worker {
             }
         }
         if let Some(deadline) = self.sleep {
-            let remaining = deadline.saturating_duration_since(Instant::now()).as_secs_f32();
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs_f32();
             self.audio.set_fade((remaining / 30.).min(1.));
         }
         if self.sleep.is_some_and(|s| Instant::now() >= s) {

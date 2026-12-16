@@ -41,5 +41,7 @@ fn remote_playlists_resolve_relative_urls_and_reject_unsafe_entries() {
     .unwrap();
     assert_eq!(urls.len(), 2);
     assert_eq!(urls[0].as_str(), "https://radio.example.org/live.mp3");
-    assert!(stream_candidates("#EXTM3U\n#EXT-X-TARGETDURATION:6\nsegment.ts", &base, false).is_err());
+    assert!(
+        stream_candidates("#EXTM3U\n#EXT-X-TARGETDURATION:6\nsegment.ts", &base, false).is_err()
+    );
 }
