@@ -35,14 +35,25 @@ def main():
                 # Matte 0.2 layout: 42px controls move sorting and row actions lower.
                 click(470,356);key("Home");key("Down");key("Down");key("Escape");click(450,100)
                 wait_for(lambda: scalar("SELECT value FROM settings WHERE key='library-sort'")=="2");checks.append("native sort control persists artist order")
-                click(1028,480);wait_for(lambda: scalar("SELECT count(*) FROM media WHERE favorite=1")==1);checks.append("native favorite action")
-                click(1072,480);wait_for(lambda: len(json.loads(scalar("SELECT value FROM settings WHERE key='queue'") or "[[],0]")[0]) == 1);checks.append("native add to queue")
-                click(400,480);wait_for(lambda: scalar("SELECT count(*) FROM history")>0);checks.append("actual decode/output pipeline through null ALSA sink")
-                key("ctrl+comma");click(500,194);key("Home");key("Down");key("Escape");click(450,100)
+                click(1010,535);wait_for(lambda: scalar("SELECT count(*) FROM media WHERE favorite=1")==1);checks.append("native favorite action")
+                click(1065,535);wait_for(lambda: len(json.loads(scalar("SELECT value FROM settings WHERE key='queue'") or "[[],0]")[0]) == 1);checks.append("native add to queue")
+                click(400,535);wait_for(lambda: scalar("SELECT count(*) FROM history")>0);checks.append("actual decode/output pipeline through null ALSA sink")
+                key("ctrl+comma");click(500,194);key("Home");key("Down");key("Return")
                 click(330,488);wait_for(lambda: scalar("SELECT value FROM settings WHERE key='appearance-light'")=="true")
                 click(420,652);wait_for(lambda: scalar("SELECT value FROM settings WHERE key='motion-reduced'")=="true");checks.append("native light/reduced-motion preference controls")
                 key("ctrl+slash");key("Escape");key("ctrl+f");input_command(env,"type","--clearmodifiers","Drift");key("Return");assert app.poll() is None;checks.append("keyboard guide/escape/search shortcut sequence remains responsive")
                 key("ctrl+q");assert app.wait(timeout=5)==0;checks.append("keyboard quit and normal worker cleanup")
+            except Exception:
+                diagnostic=args.report.parent
+                diagnostic.mkdir(parents=True,exist_ok=True)
+                try:
+                    from PIL import ImageGrab
+                    ImageGrab.grab(xdisplay=env["DISPLAY"]).save(diagnostic/"desktop-failure.png")
+                except Exception as error:
+                    print("Could not capture diagnostic display:",error)
+                log.flush()
+                (diagnostic/"desktop-failure.log").write_text((folder/"journey.log").read_text())
+                raise
             finally:
                 if app.poll() is None: app.kill();app.wait()
         capture(binary,env,folder/"restart.png",page=11,settings=1)

@@ -602,11 +602,6 @@ export component MainWindow inherits Window {
                             Action { text: "Stop audio"; triggered => {root.action("stop");} }
                             Rectangle {}
                         }
-                        if !root.native-mobile: HorizontalLayout { spacing: 8px;
-                            Action { text: "Audio outputs"; triggered => {root.action("output-list");} }
-                            Action { text: "Stop audio"; triggered => {root.action("stop");} }
-                            Rectangle {}
-                        }
                         HorizontalLayout { spacing: 8px;
                             Action { text: root.replay-gain ? "ReplayGain on" : "ReplayGain off"; selected: root.replay-gain; triggered => {root.preference("replay-gain", !root.replay-gain);} }
                             Rectangle {}
