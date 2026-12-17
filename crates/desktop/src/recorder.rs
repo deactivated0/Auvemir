@@ -10,6 +10,48 @@ use std::{
     thread::JoinHandle,
 };
 
+const WAVEFORM_BARS: usize = 48;
+
+/// Bounded peak history written by the input callback and read by the UI.
+pub struct Waveform {
+    bars: [AtomicU32; WAVEFORM_BARS],
+    cursor: AtomicU64,
+    samples: AtomicU64,
+    peak: AtomicU32,
+    bucket_samples: u64,
+}
+impl Waveform {
+    fn new(bucket_samples: u64) -> Self {
+        Self {
+            bars: std::array::from_fn(|_| AtomicU32::new(0)),
+            cursor: AtomicU64::new(0),
+            samples: AtomicU64::new(0),
+            peak: AtomicU32::new(0),
+            bucket_samples: bucket_samples.max(1),
+        }
+    }
+    fn push(&self, samples: usize, peak: f32) {
+        self.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
+        let count = self.samples.fetch_add(samples as u64, Ordering::Relaxed) + samples as u64;
+        if count >= self.bucket_samples {
+            self.samples
+                .store(count % self.bucket_samples, Ordering::Relaxed);
+            let index = self.cursor.load(Ordering::Relaxed) as usize;
+            self.bars[index % WAVEFORM_BARS]
+                .store(self.peak.swap(0, Ordering::Relaxed), Ordering::Relaxed);
+            self.cursor.store((index + 1) as u64, Ordering::Release);
+        }
+    }
+    pub fn snapshot(&self) -> Vec<f32> {
+        let cursor = self.cursor.load(Ordering::Acquire) as usize;
+        (0..WAVEFORM_BARS)
+            .map(|i| {
+                f32::from_bits(self.bars[(cursor + i) % WAVEFORM_BARS].load(Ordering::Relaxed))
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone)]
 struct Capture {
     tx: Sender<Vec<i16>>,
@@ -17,10 +59,11 @@ struct Capture {
     recycle: Sender<Vec<i16>>,
     dropped: Arc<AtomicU64>,
     level: Arc<AtomicU32>,
+    waveform: Arc<Waveform>,
 }
 impl Capture {
     fn samples<T>(&self, data: &[T], convert: impl Fn(&T) -> i16) {
-        capture(
+        let peak = capture(
             data,
             &self.tx,
             &self.pool,
@@ -29,6 +72,7 @@ impl Capture {
             &self.level,
             convert,
         );
+        self.waveform.push(data.len(), peak);
     }
 }
 struct Input {
@@ -74,6 +118,7 @@ pub struct Recorder {
     pub path: PathBuf,
     pub dropped: Arc<AtomicU64>,
     pub level: Arc<AtomicU32>,
+    pub waveform: Arc<Waveform>,
     pub paused: bool,
 }
 impl Recorder {
@@ -100,6 +145,9 @@ impl Recorder {
         let (tx, rx) = crossbeam_channel::bounded(64);
         let dropped = Arc::new(AtomicU64::new(0));
         let level = Arc::new(AtomicU32::new(0));
+        let waveform = Arc::new(Waveform::new(
+            u64::from(config.sample_rate) * u64::from(config.channels) / 20,
+        ));
         let (pool_tx, pool_rx) = crossbeam_channel::bounded(64);
         for _ in 0..64 {
             pool_tx.send(Vec::<i16>::with_capacity(4096))?;
@@ -114,6 +162,7 @@ impl Recorder {
                 recycle: pool_tx.clone(),
                 dropped: dropped.clone(),
                 level: level.clone(),
+                waveform: waveform.clone(),
             },
         };
         let stream = input.open()?;
@@ -135,6 +184,7 @@ impl Recorder {
             path,
             dropped,
             level,
+            waveform,
             paused: false,
         })
     }
@@ -346,7 +396,7 @@ fn capture<T>(
     dropped: &AtomicU64,
     peak: &AtomicU32,
     convert: impl Fn(&T) -> i16,
-) {
+) -> f32 {
     let mut max = 0f32;
     for chunk in data.chunks(4096) {
         let Ok(mut buffer) = pool.try_recv() else {
@@ -365,12 +415,24 @@ fn capture<T>(
         }
     }
     peak.store(max.to_bits(), Ordering::Relaxed);
+    max
 }
 
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn waveform_keeps_recent_peaks() {
+        let wave = Waveform::new(10);
+        wave.push(5, 0.2);
+        wave.push(5, 0.8);
+        assert_eq!(wave.snapshot().last(), Some(&0.8));
+        for _ in 0..WAVEFORM_BARS {
+            wave.push(10, 0.1);
+        }
+        assert!(wave.snapshot().iter().all(|v| *v == 0.1));
+    }
     #[test]
     fn repairs_unfinalized_pcm_without_changing_samples() {
         let dir = tempfile_dir();

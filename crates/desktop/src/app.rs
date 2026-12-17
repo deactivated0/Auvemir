@@ -37,6 +37,7 @@ enum Command {
     Theme(i32),
     Preference(String, bool),
     SelectServer(i32),
+    YoutubeRegion(String),
     ViewResult(u64, Box<Command>),
     ScanFinished(u64, std::result::Result<(), String>),
     LibraryChanged,
@@ -67,6 +68,8 @@ enum Command {
     LayerVolume(String, f32),
     AmbientPreset(String, String),
     SavePlaylist(String),
+    CueImported(String, Vec<Media>),
+    PlaylistSynced(i64, String, String),
     PlaylistAction(String, String, String),
     OpenPlaylist(String),
     Collection(String),
@@ -365,6 +368,7 @@ pub fn run() -> Result<()> {
     bind!(on_select_theme,index=>Command::Theme(index));
     bind!(on_preference,key,value=>Command::Preference(key.to_string(),value));
     bind!(on_select_server,index=>Command::SelectServer(index));
+    bind!(on_youtube_region_change,region=>Command::YoutubeRegion(region.to_string()));
     ui.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
@@ -945,14 +949,30 @@ impl Worker {
             .clone()
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default();
-        if saved_servers.is_none() {
-            servers.push(auvemir_core::servers::Server {
-                id: "ytmusic".into(),
-                name: "YouTube Music".into(),
-                protocol: "invidious".into(),
-                endpoint: "https://invidious.f5.si/".into(),
-                username: "".into(),
-            });
+        let add_native_music = db.setting("native-youtube-music-added")?.is_none();
+        if add_native_music {
+            if let Some(server) = servers
+                .iter_mut()
+                .find(|s| s.id == "ytmusic" && s.protocol == "invidious")
+            {
+                server.name = "YouTube Music (Invidious)".into();
+            }
+            servers.insert(
+                0,
+                auvemir_core::servers::Server {
+                    id: "native-youtube-music".into(),
+                    name: "YouTube Music".into(),
+                    protocol: "youtube-music".into(),
+                    endpoint: "https://music.youtube.com/".into(),
+                    username: String::new(),
+                },
+            );
+            db.set("servers", &serde_json::to_string(&servers)?)?;
+            db.set("native-youtube-music-added", "true")?;
+            if saved_servers.is_none() || db.setting("active-server")?.as_deref() == Some("ytmusic")
+            {
+                db.set("active-server", "native-youtube-music")?;
+            }
         }
         let services = db
             .setting("scrobblers")?
@@ -1257,7 +1277,7 @@ impl Worker {
             .or_else(|| self.servers.first())
             .cloned()
             .context("No online music server available")?;
-        let secret = if server.protocol == "invidious" {
+        let secret = if matches!(server.protocol.as_str(), "invidious" | "youtube-music") {
             String::new()
         } else {
             crate::credentials::load(&server.id)?
@@ -1442,6 +1462,21 @@ impl Worker {
                     _ => bail!("Unknown appearance preference"),
                 }
                 self.db.set(&key, &value.to_string())?;
+            }
+            Command::YoutubeRegion(region) => {
+                let region = auvemir_core::youtube_music::region_code(&region)
+                    .context("Enter a two letter country code or ZZ for global")?;
+                let server = self
+                    .servers
+                    .iter_mut()
+                    .find(|s| {
+                        Some(&s.id) == self.active_server.as_ref() && s.protocol == "youtube-music"
+                    })
+                    .context("Select YouTube Music first")?;
+                server.username = region.clone();
+                self.db
+                    .set("servers", &serde_json::to_string(&self.servers)?)?;
+                self.status = format!("YouTube Music chart region set to {region}.");
             }
             Command::SelectServer(index) => {
                 let id = self
@@ -2289,6 +2324,52 @@ impl Worker {
                     self.collections
                         .retain(|(key, _, _)| !key.ends_with(media_id));
                     self.status = "Removed from library. The audio file was not deleted.".into();
+                } else if let Some(server_id) = id.strip_prefix("playlist-sync-server:") {
+                    let local = self.playlist_filter.context("Open a playlist first")?;
+                    let server = self
+                        .servers
+                        .iter()
+                        .find(|s| s.id == server_id && s.protocol == "subsonic")
+                        .cloned()
+                        .context("Subsonic server no longer exists")?;
+                    let secret = crate::credentials::load(&server.id)?;
+                    let name = self
+                        .db
+                        .playlists()?
+                        .into_iter()
+                        .find(|(id, _)| *id == local)
+                        .map(|(_, name)| name)
+                        .context("Playlist no longer exists")?;
+                    let items = self.db.playlist_items(local)?;
+                    let key = format!("subsonic-playlist:{}:{local}", server.id);
+                    let existing = self.db.setting(&key)?;
+                    self.status = "Synchronizing the selected server playlist.".into();
+                    self.collections.clear();
+                    self.refresh()?;
+                    self.job(async move {
+                        let remote = server
+                            .sync_playlist(&secret, &name, existing.as_deref(), &items)
+                            .await?;
+                        Ok(Command::PlaylistSynced(local, server.id, remote))
+                    });
+                } else if let Some(name) = id.strip_prefix("recording-restore:") {
+                    let root = self.base.join("recordings");
+                    let path = crate::recording_files::restore(&root, name)?;
+                    let result = (|| -> Result<()> {
+                        let location = path.to_str().context("Recording path is not UTF-8")?;
+                        if !self.db.restore_recording(location)? {
+                            let media =
+                                auvemir_core::library::read_media(&path, MediaKind::Recording)?;
+                            self.db.upsert(&[media])?;
+                        }
+                        Ok(())
+                    })();
+                    if let Err(error) = result {
+                        let _ = crate::recording_files::trash(&root, &path);
+                        return Err(error);
+                    }
+                    self.show_recording_trash()?;
+                    self.status = "Recording restored.".into();
                 } else if id.starts_with("webdav-dir:") {
                     let (server_id, path) = parse_webdav_directory_id(&id)?;
                     self.search_server_page(0, Some(server_id), Some(path))?;
@@ -2617,6 +2698,17 @@ impl Worker {
                 self.download_cancel = None;
                 self.status = error;
             }
+            Command::PlaylistSynced(local, server, remote) => {
+                self.db
+                    .set(&format!("subsonic-playlist:{server}:{local}"), &remote)?;
+                self.status = "Server playlist synchronized.".into();
+            }
+            Command::CueImported(name, items) => {
+                self.db.upsert(&items)?;
+                let ids = items.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+                self.db.playlist(&name, &ids)?;
+                self.status = format!("Imported {} CUE tracks into playlist {name}.", ids.len());
+            }
             Command::Files(action, path) => self.files_action(&action, &path)?,
             Command::Configure(protocol, name, endpoint, username, secret) => {
                 let id = stable_id("connection", &format!("{protocol}:{endpoint}:{username}"));
@@ -2688,7 +2780,11 @@ impl Worker {
                 if let (Some(server_id), Some(path)) = (
                     self.remote_server_id.as_deref(),
                     self.remote_path.as_deref(),
-                ) && let Some(parent) = webdav_parent_path(path)
+                ) && self
+                    .servers
+                    .iter()
+                    .any(|s| s.id == server_id && s.protocol == "webdav")
+                    && let Some(parent) = webdav_parent_path(path)
                 {
                     self.collections.push((
                         webdav_directory_id(server_id, &parent),
@@ -2702,7 +2798,15 @@ impl Worker {
                             (
                                 webdav_directory_id(server_id, &folder.path),
                                 folder.name,
-                                "WebDAV folder".into(),
+                                if self
+                                    .servers
+                                    .iter()
+                                    .any(|s| s.id == server_id && s.protocol == "youtube-music")
+                                {
+                                    "Open YouTube Music collection".into()
+                                } else {
+                                    "WebDAV folder".into()
+                                },
                             )
                         }));
                 }
@@ -3299,7 +3403,113 @@ impl Worker {
             .set("appearance-light", &(self.theme_index >= 4).to_string())?;
         Ok(())
     }
+    fn show_recording_trash(&mut self) -> Result<()> {
+        self.page = 7;
+        self.view.clear();
+        self.view_dirty = true;
+        self.collections = crate::recording_files::list(&self.base.join("recordings"))?
+            .into_iter()
+            .map(|name| {
+                (
+                    format!("recording-restore:{name}"),
+                    name,
+                    "Select to restore".into(),
+                )
+            })
+            .collect();
+        self.status = if self.collections.is_empty() {
+            "Recording trash is empty.".into()
+        } else {
+            "Select a recording to restore it.".into()
+        };
+        Ok(())
+    }
+
     fn action(&mut self, a: &str) -> Result<()> {
+        if a == "playlist-sync-list" {
+            self.playlist_filter.context("Open a playlist first")?;
+            self.view.clear();
+            self.view_dirty = true;
+            self.collections = self
+                .servers
+                .iter()
+                .filter(|s| s.protocol == "subsonic")
+                .map(|s| {
+                    (
+                        format!("playlist-sync-server:{}", s.id),
+                        s.name.clone(),
+                        "Create or replace the linked server copy with this playlist".into(),
+                    )
+                })
+                .collect();
+            self.status = if self.collections.is_empty() {
+                "Connect a Subsonic server first.".into()
+            } else {
+                "Select a server to replace its linked playlist. All tracks must belong to that server.".into()
+            };
+            return Ok(());
+        }
+        if let Some(edit) = a.strip_prefix("playlist-entry:") {
+            use auvemir_core::database::PlaylistEdit;
+            let id = self.playlist_filter.context("Open a playlist first")?;
+            let (op, index) = edit.split_once(':').context("Invalid playlist action")?;
+            let index: usize = index.parse()?;
+            let change = match op {
+                "up" if index > 0 => PlaylistEdit::Move {
+                    from: index,
+                    to: index - 1,
+                },
+                "down" => PlaylistEdit::Move {
+                    from: index,
+                    to: index.saturating_add(1),
+                },
+                "remove" => PlaylistEdit::Remove(index),
+                _ => bail!("Invalid playlist action"),
+            };
+            self.db.edit_playlist(id, change)?;
+            self.refresh()?;
+            self.status = "Playlist updated.".into();
+            return Ok(());
+        }
+        if a == "playlist-add-current" {
+            let id = self.playlist_filter.context("Open a playlist first")?;
+            let media = self.current.as_ref().context("Play a track first")?;
+            self.db.edit_playlist(
+                id,
+                auvemir_core::database::PlaylistEdit::Append(media.id.clone()),
+            )?;
+            self.refresh()?;
+            self.status = "Current track added to playlist.".into();
+            return Ok(());
+        }
+        if let Some(id) = a.strip_prefix("recording-trash:") {
+            let media = self.db.get(id)?.context("Recording no longer exists")?;
+            anyhow::ensure!(
+                media.kind == MediaKind::Recording && media.provider == "local",
+                "Only local recordings can be moved to trash"
+            );
+            if self.current.as_ref().is_some_and(|m| m.id == id) {
+                self.action("stop")?;
+            }
+            let root = self.base.join("recordings");
+            let name = crate::recording_files::trash(&root, Path::new(&media.location))?;
+            if let Err(error) = self.db.trash_recording(id) {
+                let _ = crate::recording_files::restore(&root, &name);
+                return Err(error);
+            }
+            for index in (0..self.queue.items.len()).rev() {
+                if self.queue.items[index].id == id {
+                    self.queue.remove(index);
+                }
+            }
+            self.persist_queue()?;
+            if self.current.as_ref().is_some_and(|m| m.id == id) {
+                self.current = None;
+            }
+            self.refresh()?;
+            self.status = "Recording moved to trash. Restore it from Recordings.".into();
+            return Ok(());
+        }
         if a.starts_with("server:")
             || a.starts_with("radio-")
             || a.starts_with("books-")
@@ -3572,11 +3782,9 @@ impl Worker {
             }
             a if a.starts_with("disconnect:") => {
                 let id = a.trim_start_matches("disconnect:");
-                if !self
-                    .servers
-                    .iter()
-                    .any(|s| s.id == id && s.protocol == "invidious")
-                {
+                if !self.servers.iter().any(|s| {
+                    s.id == id && matches!(s.protocol.as_str(), "invidious" | "youtube-music")
+                }) {
                     crate::credentials::remove(id)?;
                 }
                 self.servers.retain(|s| s.id != id);
@@ -3777,6 +3985,15 @@ impl Worker {
                         .collect();
                     Ok(Command::Collections(cols))
                 });
+            }
+            "online-explore" | "online-genres" | "online-releases" => {
+                self.query = match a {
+                    "online-genres" => ":genres",
+                    "online-releases" => ":releases",
+                    _ => ":explore",
+                }
+                .into();
+                self.search_server_page(0, None, None)?;
             }
             "online-trending" => {
                 self.query.clear();
@@ -4160,6 +4377,7 @@ impl Worker {
                     });
                 }
             }
+            "recording-trash-list" => self.show_recording_trash()?,
             "record" => {
                 if let Some(r) = self.recorder.take() {
                     let (path, dropped) = r.stop()?;
@@ -4474,7 +4692,7 @@ impl Worker {
         let secret = server
             .as_ref()
             .map(|s| {
-                if s.protocol == "invidious" {
+                if matches!(s.protocol.as_str(), "invidious" | "youtube-music") {
                     Ok(String::new())
                 } else {
                     crate::credentials::load(&s.id)
@@ -5117,9 +5335,19 @@ impl Worker {
             .iter()
             .position(|s| Some(&s.id) == self.active_server.as_ref())
             .unwrap_or(0) as i32;
+        let native_youtube_music = self
+            .servers
+            .get(active_index as usize)
+            .is_some_and(|s| s.protocol == "youtube-music");
+        let youtube_region = self
+            .servers
+            .get(active_index as usize)
+            .and_then(|s| auvemir_core::youtube_music::region_code(&s.username))
+            .unwrap_or_else(|| "ZZ".into());
         let status = self.status.clone();
         let count = self.db.count()? as i32;
         let page = self.page;
+        let editing_playlist = self.playlist_filter.is_some();
         let offset = self.offset as i32;
         let paginated = self.playlist_filter.is_none() && !matches!(page, 0 | 8 | 11);
         let pagination_visible =
@@ -5161,10 +5389,13 @@ impl Worker {
             u.set_home_recent(home_recent);
             u.set_server_names(ModelRc::new(VecModel::from(server_names)));
             u.set_active_server_index(active_index);
+            u.set_native_youtube_music(native_youtube_music);
+            u.set_youtube_region(youtube_region.into());
             u.set_room_invitation(invitation.into());
             u.set_room_status(room_status.into());
             u.set_casting(casting);
             u.set_page(page);
+            u.set_editing_playlist(editing_playlist);
             u.set_page_offset(offset);
             u.set_next_page_enabled(next_page_enabled);
             u.set_pagination_visible(pagination_visible);
@@ -5339,6 +5570,11 @@ impl Worker {
             .filter(|r| !r.paused)
             .map(|r| f32::from_bits(r.level.load(Ordering::Relaxed)))
             .unwrap_or(0.);
+        let recording_waveform = self
+            .recorder
+            .as_ref()
+            .filter(|r| !r.paused)
+            .map(|r| r.waveform.snapshot());
         #[cfg(any(target_os = "android", target_os = "ios"))]
         crate::controls::update(
             media.as_ref(),
@@ -5362,6 +5598,9 @@ impl Worker {
             u.set_active_lyric(active_lyric.into());
             u.set_active_lyric_index(active_lyric_index.map(|i| i as i32).unwrap_or(-1));
             u.set_recording_level(recording_level);
+            if let Some(waveform) = recording_waveform {
+                u.set_recording_waveform(ModelRc::new(VecModel::from(waveform)));
+            }
             u.set_current_id(current_id.into());
             u.set_has_embedded_chapters(has_embedded_chapters);
             u.set_now_title(title.into());
@@ -5384,6 +5623,18 @@ impl Worker {
         Ok(())
     }
     fn files_action(&mut self, action: &str, path: &str) -> Result<()> {
+        if action == "import-cue" && !path.trim().is_empty() {
+            let path = PathBuf::from(path);
+            let destination = self.base.join("cue-imports");
+            self.status = "Importing CUE tracks into managed storage.".into();
+            self.job(async move {
+                let (name, items) =
+                    tokio::task::spawn_blocking(move || crate::cue::import(&path, &destination))
+                        .await??;
+                Ok(Command::CueImported(name, items))
+            });
+            return Ok(());
+        }
         if !cfg!(any(target_os = "android", target_os = "ios")) || !path.trim().is_empty() {
             return self.files(action, path);
         }
@@ -5797,7 +6048,7 @@ mod state_tests {
             .handle(Command::Preference("motion-reduced".into(), true))
             .unwrap();
         worker.handle(Command::Sort(2)).unwrap();
-        worker.action("disconnect:ytmusic").unwrap();
+        worker.action("disconnect:native-youtube-music").unwrap();
         drop(worker);
         let (tx, _rx) = mpsc::sync_channel(64);
         let worker = Worker::new(directory.0.clone(), tx, Default::default()).unwrap();

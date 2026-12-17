@@ -42,9 +42,19 @@ impl Server {
         if url.query().is_some() || url.fragment().is_some() {
             bail!("Use a base URL without query parameters or fragments; enter secrets separately");
         }
-        if !["subsonic", "audiobookshelf", "webdav", "invidious"].contains(&self.protocol.as_str())
+        if ![
+            "subsonic",
+            "audiobookshelf",
+            "webdav",
+            "invidious",
+            "youtube-music",
+        ]
+        .contains(&self.protocol.as_str())
         {
             bail!("Unsupported server protocol");
+        }
+        if self.protocol == "youtube-music" && self.endpoint != "https://music.youtube.com/" {
+            bail!("The native YouTube Music endpoint cannot be changed");
         }
         if self.name.trim().is_empty() {
             bail!("Give the server a name");
@@ -119,6 +129,12 @@ impl Server {
         offset: usize,
         webdav_path: Option<&str>,
     ) -> Result<ServerPage> {
+        if self.protocol == "youtube-music" {
+            if offset > 0 {
+                return Ok(ServerPage::default());
+            }
+            return crate::youtube_music::page(&self.id, query, webdav_path, &self.username).await;
+        }
         if webdav_path.is_some() && self.protocol != "webdav" {
             bail!("Folder navigation is only available for WebDAV servers");
         }
@@ -271,6 +287,65 @@ impl Server {
             _ => bail!("Unsupported server"),
         }
     }
+    /// Create or replace the Auvemir-managed copy of a Subsonic playlist.
+    /// Only IDs belonging to this server are accepted.
+    pub async fn sync_playlist(
+        &self,
+        secret: &str,
+        name: &str,
+        existing: Option<&str>,
+        items: &[Media],
+    ) -> Result<String> {
+        if self.protocol != "subsonic"
+            || name.trim().is_empty()
+            || items.is_empty()
+            || items.len() > 500
+        {
+            bail!("Select a Subsonic server and a nonempty playlist of at most 500 tracks");
+        }
+        let mut url = self.subsonic("createPlaylist", secret)?;
+        if let Some(id) = existing {
+            if id.is_empty() || id.len() > 256 {
+                bail!("Invalid remote playlist ID");
+            }
+            url.query_pairs_mut().append_pair("playlistId", id);
+        } else {
+            url.query_pairs_mut().append_pair("name", name);
+        }
+        for media in items {
+            if media.provider != format!("server:{}", self.id) {
+                bail!("Every track must belong to the selected server");
+            }
+            let location = Url::parse(&media.location)?;
+            let mut segments = location.path_segments().context("Invalid song identity")?;
+            let server = segments.next().context("Invalid song identity")?;
+            let id = segments.next().context("Invalid song identity")?;
+            if location.scheme() != "auvemir"
+                || location.host_str() != Some("server")
+                || server != self.id
+                || segments.next().is_some()
+                || id.is_empty()
+                || id.len() > 256
+            {
+                bail!("Invalid Subsonic song identity");
+            }
+            url.query_pairs_mut().append_pair("songId", id);
+        }
+        if url.as_str().len() > 16000 {
+            bail!("Playlist exceeds the server request size limit");
+        }
+        let response = read(self.client(secret)?.get(url)).await?;
+        let root = &response["subsonic-response"];
+        if root["status"] != "ok" {
+            bail!("The server rejected the playlist update");
+        }
+        root["playlist"]["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .or(existing)
+            .map(str::to_owned)
+            .context("Server did not return the new playlist ID")
+    }
     fn song(&self, song: &Value) -> Option<Media> {
         let id = song["id"].as_str()?;
         let mut m = Media::new(
@@ -295,6 +370,9 @@ impl Server {
             .path_segments()
             .and_then(|mut s| s.nth(1))
             .context("Invalid server media identity")?;
+        if self.protocol == "youtube-music" {
+            return crate::youtube_music::resolve(id).await;
+        }
         let client = self.client(secret)?;
         let location = match self.protocol.as_str() {
             "invidious" => {

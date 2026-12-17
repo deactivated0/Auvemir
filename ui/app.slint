@@ -24,6 +24,12 @@ export component MainWindow inherits Window {
     in property <bool> scanning: false;
     in property <bool> home-recent: false;
     in property <[string]> server-names;
+    in property <bool> native-youtube-music: false;
+    in property <bool> editing-playlist: false;
+    in-out property <int> youtube-search-kind: 0;
+    in property <string> youtube-region: "ZZ";
+    in-out property <string> youtube-region-input;
+    callback youtube-region-change(string);
     in-out property <int> active-server-index: 0;
     in-out property <int> sort-index: 0;
     in-out property <int> settings-section: 0;
@@ -77,6 +83,7 @@ export component MainWindow inherits Window {
     in property <bool> recording: false;
     in property <bool> recording-paused: false;
     in property <float> recording-level: 0;
+    in property <[float]> recording-waveform;
     in property <bool> downloading: false;
     in property <bool> current-favorite: false;
     in-out property <float> progress: 0;
@@ -292,10 +299,29 @@ export component MainWindow inherits Window {
                         ComboBox { model: root.server-names; current-index <=> root.active-server-index; selected(_) => {root.select-server(self.current-index);} }
                         Rectangle {}
                     }
+                    if root.page == 2 && root.native-youtube-music: HorizontalLayout {
+                        spacing: 8px;
+                        Action { text: "Explore"; triggered => {root.action("online-explore");} }
+                        Action { text: "Genres & moods"; triggered => {root.action("online-genres");} }
+                        Action { text: "New releases"; triggered => {root.action("online-releases");} }
+                        Rectangle {}
+                    }
+                    if root.page == 2 && root.native-youtube-music: HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Chart region: " + root.youtube-region; color: Design.muted; vertical-alignment: center; }
+                        LineEdit { text <=> root.youtube-region-input; placeholder-text: "IQ, DE, ZZ…"; width: 100px; height: 36px; }
+                        Action { text: "Set region"; triggered => {root.youtube-region-change(root.youtube-region-input);} }
+                        Rectangle {}
+                    }
+                    if root.page == 2 && root.native-youtube-music: ComboBox {
+                        model: ["Songs", "Albums", "Artists", "Playlists"];
+                        current-index <=> root.youtube-search-kind;
+                    }
                     if root.page == 2: HorizontalLayout {
                         spacing: 10px;
-                        LineEdit { text <=> root.search-query; placeholder-text: "Search songs & artists on YouTube Music…"; height: 36px; accepted => {root.remote-search(self.text,2);} }
-                        Action { text: "Search"; triggered => {root.remote-search(root.search-query,2);} }
+                        LineEdit { text <=> root.search-query; placeholder-text: "Search music catalogs…"; height: 36px;
+                            accepted => {root.remote-search(root.native-youtube-music && self.text != "" ? (root.youtube-search-kind == 1 ? "albums:" : root.youtube-search-kind == 2 ? "artists:" : root.youtube-search-kind == 3 ? "playlists:" : "songs:") + self.text : self.text,2);} }
+                        Action { text: "Search"; triggered => {root.remote-search(root.native-youtube-music && root.search-query != "" ? (root.youtube-search-kind == 1 ? "albums:" : root.youtube-search-kind == 2 ? "artists:" : root.youtube-search-kind == 3 ? "playlists:" : "songs:") + root.search-query : root.search-query,2);} }
                     }
                     if root.page == 2: HorizontalLayout {
                         spacing: 10px;
@@ -415,14 +441,29 @@ export component MainWindow inherits Window {
                         Action { text: "Search"; triggered => {root.remote-search(root.search-query,root.page);} }
                         if root.page == 5: Action { text: "+ Station"; triggered => {root.station-id="";root.station-name="";root.station-url="";root.station-country="";root.station-language="";root.station-tags="";root.station-logo="";root.radio-editor=true;} }
                     }
-                    if root.page == 7: HorizontalLayout { spacing: 10px; Action { text: root.recording ? "Stop recording" : "Record voice"; light: true; triggered => {root.action("record");} } Rectangle {} }
+                    if root.page == 7: HorizontalLayout { spacing: 10px; Action { text: root.recording ? "Stop recording" : "Record voice"; light: true; triggered => {root.action("record");} } Action { text: "Recordings"; triggered => {root.navigate(7);} } Action { text: "Trash"; triggered => {root.action("recording-trash-list");} } Rectangle {} }
                     if root.page == 7 && root.recording: HorizontalLayout { spacing: 10px; Action { text: root.recording-paused ? "Resume" : "Pause"; triggered => {root.action("record-pause");} } Rectangle { height: 6px; background: Design.border; Rectangle { width: parent.width*root.recording-level; height: parent.height; background: Design.text; } } }
                     if root.page == 6: HorizontalLayout { spacing: 10px; Action { text: "White"; triggered => {root.action("noise-white");} } Action { text: "Pink"; triggered => {root.action("noise-pink");} } Action { text: "Brown"; triggered => {root.action("noise-brown");} } Action { text: "Stop"; triggered => {root.action("stop-ambient");} } Rectangle {} }
                     if root.page == 6: HorizontalLayout { spacing: 10px; Action { text: "Save mix"; triggered => {root.action("ambient-save");} } Action { text: "Restore mix"; triggered => {root.action("ambient-restore");} } if root.ambient-layers.length > 0: Action { text: root.ambient-playing ? "Pause mix" : "Resume mix"; triggered => {root.action("ambient-toggle");} } Rectangle {} }
                     if root.page == 6: HorizontalLayout { spacing: 10px; LineEdit { text <=> root.ambient-preset-name; placeholder-text: "Name this mix"; } Action { text: "Save preset"; triggered => {root.ambient-preset("save", root.ambient-preset-name);} } }
                     if root.page == 6: VerticalLayout { spacing: 8px; for preset in root.ambient-presets: HorizontalLayout { spacing: 10px; VerticalLayout { Text { text: preset.title; color: Design.text; overflow: elide; } Text { text: preset.subtitle; color: Design.muted; font-size: 11px; } } Action { text: "Restore"; triggered => {root.ambient-preset-name=preset.title;root.ambient-preset("restore",preset.id);} } Action { text: "Delete"; triggered => {root.ambient-preset("delete",preset.id);} } } }
                     if root.page == 6: VerticalLayout { spacing: 8px; for layer in root.ambient-layers: HorizontalLayout { spacing: 10px; Text { text: layer.name; color: Design.muted; vertical-alignment: center; } Slider { label: layer.name + " volume"; maximum: 100; value: layer.volume; changed => {root.layer-volume(layer.id,self.value);} } } }
+                    if root.page == 7 && root.recording: Rectangle {
+                        height: 54px; background: Design.sidebar; border-radius: 8px;
+                        HorizontalLayout {
+                            padding: 6px; spacing: 2px; height: parent.height; width: parent.width;
+                            for peak in root.recording-waveform: Rectangle {
+                                horizontal-stretch: 1;
+                                Rectangle { width: parent.width; height: max(2px, peak * 40px); y: (parent.height - self.height) / 2; background: Design.accent; border-radius: 2px; }
+                            }
+                        }
+                    }
                     if root.page == 7: HorizontalLayout { spacing: 10px; Action { text: "Rename / tags"; triggered => {root.action("edit-tags");} } Action { text: "Export audio"; triggered => {root.files-action("export-current",root.import-path);} } Rectangle {} }
+                    if root.editing-playlist: HorizontalLayout {
+                        Action { text: "Add current track"; triggered => {root.action("playlist-add-current");} }
+                        Action { text: "Sync to server"; triggered => {root.action("playlist-sync-list");} }
+                        Rectangle {}
+                    }
                     if root.page == 8: HorizontalLayout {
                         spacing: 10px;
                         Action { text: "Clear"; triggered => {root.action("clear-queue");} }
@@ -577,7 +618,7 @@ export component MainWindow inherits Window {
                         }
                         Text { text: "Offline by default"; color: Design.text; font-size: 18px; font-weight: 700; }
                         Text { text: "No telemetry. Connections are optional. Enabled scrobblers send listening metadata and retry offline listens; secrets use your operating system's secure storage."; color: Design.muted; wrap: word-wrap; }
-                        Text { text: "Auvemir 0.4.0 · GPL-3.0"; color: Design.subtle; }
+                        Text { text: "Auvemir 0.5.0 · GPL-3.0"; color: Design.subtle; }
                     }
                     if root.collections.length > 0: VerticalLayout {
                         spacing: 8px;
@@ -639,7 +680,7 @@ export component MainWindow inherits Window {
                             if !root.mobile && root.tracks.length > 3: ArtworkTile { track: root.tracks[3]; triggered => {root.play-track(root.tracks[3].id);} }
                         }
                     }
-                    if root.page == 1 && root.grid-view && root.tracks.length > 0: VerticalLayout {
+                    if root.page == 1 && root.grid-view && !root.editing-playlist && root.tracks.length > 0: VerticalLayout {
                         spacing: 10px;
                         for row in root.grid-rows: HorizontalLayout {
                             spacing: 10px;
@@ -649,7 +690,7 @@ export component MainWindow inherits Window {
                             if root.grid-cols > 3 && row * root.grid-cols + 3 < root.tracks.length: ArtworkTile { track: root.tracks[row * root.grid-cols + 3]; triggered => {root.play-track(root.tracks[row * root.grid-cols + 3].id);} }
                         }
                     }
-                    if root.tracks.length > 0 && !(root.page == 1 && root.grid-view): VerticalLayout {
+                    if root.tracks.length > 0 && !(root.page == 1 && root.grid-view && !root.editing-playlist): VerticalLayout {
                         spacing: 4px;
                         if !root.mobile: HorizontalLayout { Text { text: "TITLE"; color: Design.subtle; font-size: 10px; } Text { text: "ALBUM"; color: Design.subtle; font-size: 10px; preferred-width: 160px; horizontal-stretch: 0; } Text { text: "TIME"; color: Design.subtle; font-size: 10px; width: 66px; } Text { text: ""; width: 76px; } }
                         for track[i] in root.tracks: Rectangle {
@@ -672,6 +713,10 @@ export component MainWindow inherits Window {
                                 if root.page == 8: Action { height: 44px; text: "↑"; width: 28px; enabled: i > 0; triggered => {root.action("queue-up:" + i);} }
                                 if root.page == 8: Action { height: 44px; text: "↓"; width: 28px; enabled: i + 1 < root.tracks.length; triggered => {root.action("queue-down:" + i);} }
                                 if root.page == 8: Action { height: 44px; text: "×"; width: 32px; triggered => {root.action("queue-remove:" + i);} }
+                                if root.editing-playlist: Action { height: 44px; text: "↑"; width: 28px; enabled: i > 0; triggered => {root.action("playlist-entry:up:" + i);} }
+                                if root.editing-playlist: Action { height: 44px; text: "↓"; width: 28px; enabled: i + 1 < root.tracks.length; triggered => {root.action("playlist-entry:down:" + i);} }
+                                if root.editing-playlist: Action { height: 44px; text: "×"; width: 32px; triggered => {root.action("playlist-entry:remove:" + i);} }
+                                if root.page == 7: Action { height: 44px; text: "Trash"; width: 54px; triggered => {root.action("recording-trash:" + track.id);} }
                                 if root.page == 5: Action { height: 44px; text: "⋯"; width: 32px; triggered => {root.edit-station(track.id);root.radio-editor=true;} }
                             }
                             accessible-role: button; accessible-label: track.title + " by " + track.artist;

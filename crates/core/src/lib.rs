@@ -18,3 +18,4 @@ pub mod radio;
 pub mod scrobble;
 pub mod servers;
 pub mod sync;
+pub mod youtube_music;

@@ -1,5 +1,7 @@
 # Third-party notices
 
+The public YouTube Music adapter uses the WEB_REMIX client interface. Protocol details were informed by the independently maintained [ytmusicapi](https://github.com/sigma67/ytmusicapi) project. No account credentials are bundled. YouTube Music is a Google service and its unofficial interface can change.
+
 Auvemir's authored Rust and Slint application code is GPL-3.0-only. No application source or audio/art assets were copied from MetroList, Auxio, RadioDroid, AntennaPod, Voice, BookPlayer, Noice, Fossify, or Audiobookshelf. They informed the requested product behavior; this implementation uses independent Rust modules.
 
 Direct dependencies and their exact transitive versions are recorded in Cargo.lock. A machine-readable dependency license inventory, including materialized platform-only dependency sources, accompanies this source release in `docs/dependency-licenses.json`. This inventory describes declared package licenses; it is not a certification of compatibility or redistribution rights for every possible optional feature.
