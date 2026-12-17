@@ -1,0 +1,124 @@
+name: Publish retained release
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: Completed release build run ID
+        required: true
+        type: string
+  push:
+    branches: [Main]
+    paths: ['packaging/release-recovery.json']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify retained build provenance
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_RUN: ${{ inputs.artifact_run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, tomllib
+          from pathlib import Path
+          repo = os.environ["GH_REPO"]
+          config = json.loads(Path("packaging/release-recovery.json").read_text())
+          run_id = os.environ.get("INPUT_RUN") or str(config["run_id"])
+          if not run_id.isdecimal():
+              raise SystemExit("Invalid run ID")
+          def api(path):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"], text=True))
+          run = api(f"actions/runs/{run_id}")
+          if (run["status"] != "completed" or run["head_branch"] != "Main"
+                  or run["head_repository"]["full_name"] != repo or run["event"] != "push"):
+              raise SystemExit("Expected a completed push run from this repository's Main branch")
+          if not os.environ.get("INPUT_RUN") and run["head_sha"] != config["source_sha"]:
+              raise SystemExit("Unexpected build source SHA")
+          comparison = api(f"compare/{run['head_sha']}...{os.environ['GITHUB_SHA']}")
+          allowed = {".github/workflows/release.yml", ".github/workflows/publish-retained.yml", "packaging/release-recovery.json"}
+          changed = [item["filename"] for item in comparison["files"]]
+          if comparison["status"] not in ("ahead", "identical") or len(changed) >= 300 or not set(changed) <= allowed:
+              raise SystemExit(f"Source differs from retained builds: {changed}")
+          jobs = api(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+          expected = {
+              "source", "web / web", "mobile / ios",
+              "mobile / android (arm64)", "mobile / android (x86_64)", "mobile / android (armv7)",
+              "build (ubuntu-24.04, linux-x86_64)", "build (ubuntu-24.04-arm, linux-aarch64)",
+              "build (windows-2025, windows-x86_64)", "build (windows-11-arm, windows-arm64)",
+              "build (macos-15-intel, macos-x86_64)", "build (macos-15, macos-arm64)",
+          }
+          passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
+          if not expected <= passed:
+              raise SystemExit(f"Unverified jobs: {sorted(expected - passed)}")
+          artifacts = api(f"actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+          names = {item["name"] for item in artifacts if not item["expired"]}
+          required = {"auvemir-corresponding-source", "fresh-screenshots", "auvemir-ios-unsigned", "auvemir-web",
+                      "auvemir-android-arm64", "auvemir-android-x86_64", "auvemir-android-armv7",
+                      "auvemir-linux-x86_64", "auvemir-linux-aarch64", "auvemir-windows-x86_64",
+                      "auvemir-windows-arm64", "auvemir-macos-x86_64", "auvemir-macos-arm64"}
+          if not required <= names:
+              raise SystemExit(f"Missing artifacts: {sorted(required - names)}")
+          version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+          provenance = {"build_run": int(run_id), "build_source_sha": run["head_sha"],
+                        "publication_workflow_sha": os.environ["GITHUB_SHA"],
+                        "workflow_only_changes": changed,
+                        "artifacts": [{"name": a["name"], "digest": a.get("digest")} for a in artifacts]}
+          Path("release-provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"run_id={run_id}\nsource_sha={run['head_sha']}\nversion={version}", file=output)
+          PY
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.verify.outputs.run_id }}
+          path: artifacts
+      - name: Stage packages and screenshots
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import shutil
+          files = [(a.name, p) for a in sorted(Path("artifacts").iterdir())
+                   if a.name != "fresh-screenshots"
+                   for p in sorted(a.rglob("*")) if p.is_file() and p.name != "SHA256SUMS"]
+          if not files:
+              raise SystemExit("No release packages")
+          counts = Counter(p.name for _, p in files)
+          output = Path("release-assets")
+          output.mkdir()
+          for artifact, path in files:
+              name = path.name if counts[path.name] == 1 else artifact + "-" + "__".join(path.relative_to(Path("artifacts") / artifact).parts)
+              destination = output / name
+              if destination.exists():
+                  raise SystemExit(f"Duplicate asset: {name}")
+              shutil.copy2(path, destination)
+          shutil.copy2("release-provenance.json", output)
+          PY
+          (cd artifacts/fresh-screenshots && zip -qr "$GITHUB_WORKSPACE/release-assets/Auvemir-${VERSION}-screenshots.zip" .)
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.verify.outputs.version }}
+          SOURCE_SHA: ${{ steps.verify.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists" >&2
+            exit 1
+          fi
+          (cd release-assets && sha256sum -- * > SHA256SUMS)
+          gh release create "$tag" release-assets/* --target "$SOURCE_SHA" --draft --title "Auvemir $VERSION" --notes-file CHANGELOG.md
+          gh release edit "$tag" --draft=false
