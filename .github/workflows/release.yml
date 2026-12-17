@@ -160,6 +160,7 @@ jobs:
           files = [
               (artifact.name, source)
               for artifact in sorted(Path("artifacts").iterdir())
+              if artifact.name != "fresh-screenshots"
               for source in sorted(artifact.rglob("*"))
               if source.is_file() and source.name != "SHA256SUMS"
           ]
