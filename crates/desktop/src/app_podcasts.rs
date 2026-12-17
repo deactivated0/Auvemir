@@ -32,7 +32,11 @@ impl Worker {
         Ok(())
     }
     pub(super) fn start_automatic_download(&mut self) -> Result<()> {
-        if self.automatic_busy || !self.podcast_auto_download {
+        if self.automatic_busy
+            || self.download_active.is_some()
+            || !self.podcast_auto_download
+            || !self.download_network_allowed()
+        {
             return Ok(());
         }
         while let Some(media) = self.automatic_queue.pop_front() {
@@ -59,7 +63,13 @@ impl Worker {
             }
             let client = self.providers()?.client;
             let mut downloader = Downloader::new(client);
-            downloader.max_bytes = remaining.min(512 * 1024 * 1024);
+            downloader.max_bytes = remaining
+                .min(512 * 1024 * 1024)
+                .min(self.download_budget(&media.id)?);
+            if downloader.max_bytes < 1024 * 1024 {
+                self.automatic_queue.clear();
+                break;
+            }
             let dir = self.base.join("downloads");
             let (cancel, rx) = tokio::sync::watch::channel(false);
             self.automatic_cancel = Some(cancel);

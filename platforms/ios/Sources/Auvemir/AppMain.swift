@@ -1,3 +1,4 @@
+import Network
 import UIKit
 import AVFoundation
 import AVKit
@@ -98,3 +99,27 @@ enum AuvemirAppMain {
 }
 
 @_cdecl("auvemir_reduce_motion") func nativeReduceMotion() -> Bool { UIAccessibility.isReduceMotionEnabled }
+
+private final class DownloadNetworkMonitor {
+    static let shared = DownloadNetworkMonitor()
+    private let monitor = NWPathMonitor()
+    private let lock = NSLock()
+    private var allowed = false
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self = self else { return }
+            self.lock.lock()
+            self.allowed = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            self.lock.unlock()
+        }
+        monitor.start(queue: DispatchQueue(label: "org.auvemir.network"))
+    }
+    func unmetered() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return allowed
+    }
+}
+@_cdecl("auvemir_network_unmetered") func nativeNetworkUnmetered() -> Int32 {
+    DownloadNetworkMonitor.shared.unmetered() ? 1 : 0
+}

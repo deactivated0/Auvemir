@@ -178,7 +178,11 @@ jobs:
               shutil.copy2(source, destination)
           PY
       - name: Bundle section screenshots
-        run: (cd artifacts/fresh-screenshots && zip -qr "../../release-assets/Auvemir-${AUVEMIR_VERSION}-screenshots.zip" .)
+        run: |
+          (cd artifacts/fresh-screenshots && zip -qr "../../release-assets/Auvemir-${AUVEMIR_VERSION}-screenshots.zip" .)
+          for image in desktop-home.png desktop-library.png desktop-light.png phone-home.png phone-player.png navigation.gif; do
+            cp "artifacts/fresh-screenshots/$image" "release-assets/$image"
+          done
       - name: Create reviewable draft release
         env:
           GH_TOKEN: ${{ github.token }}

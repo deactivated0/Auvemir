@@ -19,3 +19,4 @@ pub mod scrobble;
 pub mod servers;
 pub mod sync;
 pub mod youtube_music;
+pub mod youtube_oauth;

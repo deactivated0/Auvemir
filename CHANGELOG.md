@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+- Add a persistent download queue with pause, resume, removal and configurable storage limits.
+- Respect mobile metered network settings for downloads and recover audio output after stream failures.
+- Add desktop Google OAuth for read-only YouTube playlist browsing.
+- Add browser ID3 and FLAC metadata search, genre and year filters, podcast charts and followed shows.
+
+YouTube account access requires a Google desktop OAuth client. Protected playback remains subject to provider restrictions.
+
 ## 0.6.0
 
 - Add radio filters for country, language, genre, codec, bitrate and sorting.

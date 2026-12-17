@@ -20,6 +20,8 @@ export component MainWindow inherits Window {
     in property <int> crossfade-seconds: 0;
     in property <bool> podcast-refresh: false;
     in property <bool> podcast-auto-download: false;
+    in property <bool> allow-metered-downloads: false;
+    in property <int> download-quota-index: 3;
     in property <bool> loading: false;
     in property <bool> scanning: false;
     in property <bool> home-recent: false;
@@ -180,6 +182,9 @@ export component MainWindow inherits Window {
     callback connect-cast(string, string);
     callback probe-cast(string);
     callback configure-discord(string);
+    in-out property <string> oauth-client-id;
+    in-out property <string> oauth-client-secret;
+    callback youtube-authorize(string,string);
     callback configure-api(string,string);
     callback import-reference(string,string);
     callback room-action(string,string);
@@ -308,6 +313,10 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         Action { text: "Trending"; triggered => {root.action("online-trending");} }
                         ComboBox { model: root.server-names; current-index <=> root.active-server-index; selected(_) => {root.select-server(self.current-index);} }
+                        Rectangle {}
+                    }
+                    if root.page == 2 && !root.native-mobile: HorizontalLayout {
+                        Action { text: "My YouTube playlists"; triggered => {root.action("youtube-account-playlists");} }
                         Rectangle {}
                     }
                     if root.page == 2 && root.native-youtube-music: HorizontalLayout {
@@ -522,6 +531,7 @@ export component MainWindow inherits Window {
                         Action { text: "Crossfade: " + root.crossfade-seconds + "s"; triggered => {root.action("crossfade-cycle");} }
                         Text { text: "Crossfade applies to local music. Set to zero for gapless playback."; color: Design.muted; wrap: word-wrap; }
                         Text { text: "Use embedded track gain for local music when available."; color: Design.muted; wrap: word-wrap; }
+                        Action { text: "Retry audio output"; triggered => {root.action("retry-audio-output");} }
                         Text { text: "Equalizer"; color: Design.text; font-size: 18px; font-weight: 700; }
                         for band[index] in root.eq-bands: HorizontalLayout { Text { text: band.name; width: 70px; color: Design.muted; vertical-alignment: center; } Slider { label: band.name + " equalizer gain"; enabled: !root.casting; minimum: -12; maximum: 12; value: band.gain; changed => {root.set-eq(index,self.value);} } Text { text: round(band.gain*10)/10 + " dB"; color: Design.muted; width: 60px; vertical-alignment: center; } }
                         Action { text: "Reset equalizer"; triggered => {root.action("eq-reset");} }
@@ -544,6 +554,13 @@ export component MainWindow inherits Window {
                                 Action { text: "List folders"; triggered => {root.navigate(9);root.action("library-folders");} }
                             }
                         }
+                        Text { text: "Downloads"; color: Design.text; font-size: 18px; font-weight: 700; }
+                        HorizontalLayout { spacing: 8px;
+                            Text { text: "Storage limit"; color: Design.muted; vertical-alignment: center; }
+                            ComboBox { model: ["1 GiB", "2 GiB", "5 GiB", "10 GiB", "20 GiB", "50 GiB"]; current-index: root.download-quota-index; selected(_) => {root.action("download-quota:" + self.current-index);} }
+                        }
+                        Action { text: "Manage download queue"; triggered => {root.action("download-queue");} }
+                        Action { text: root.allow-metered-downloads ? "Metered downloads on" : "Metered downloads off"; selected: root.allow-metered-downloads; triggered => {root.preference("metered-downloads", !root.allow-metered-downloads);} }
                         Text { text: "Import and export"; color: Design.text; font-size: 18px; font-weight: 700; }
                         if !root.native-mobile: LineEdit { text <=> root.import-path; placeholder-text: "File path for import/export"; height: 36px; }
                         HorizontalLayout { Action { text: "Import M3U"; triggered => {root.files-action("import-m3u",root.import-path);} } Action { text: "Export queue"; triggered => {root.files-action("export-m3u",root.import-path);} } Rectangle {} }
@@ -573,6 +590,16 @@ export component MainWindow inherits Window {
                         Action { text: "Genius"; triggered => {root.action("metadata-genius");} }
                         Text { text: "Recognition sends a fingerprint and duration to AcoustID. Metadata matches are reviewed before editing tags."; color: Design.muted; wrap: word-wrap; }
                         HorizontalLayout { Action { text: "Release cover"; triggered => {root.action("metadata-cover");} } Action { text: "Artist artwork"; triggered => {root.action("metadata-fanart");} } Rectangle {} }
+                        if !root.native-mobile: VerticalLayout { spacing: 8px;
+                            Text { text: "YouTube account playlists"; color: Design.text; font-size: 18px; font-weight: 700; }
+                            Text { text: "Use a Google Desktop OAuth client for read-only playlist access."; color: Design.muted; wrap: word-wrap; }
+                            LineEdit { text <=> root.oauth-client-id; placeholder-text: "Desktop OAuth client ID"; }
+                            LineEdit { text <=> root.oauth-client-secret; input-type: password; placeholder-text: "Desktop OAuth client secret"; }
+                            HorizontalLayout { spacing: 8px;
+                                Action { text: "Connect Google"; triggered => {root.youtube-authorize(root.oauth-client-id,root.oauth-client-secret);root.oauth-client-secret = "";} }
+                                Action { text: "Disconnect account"; triggered => {root.action("youtube-account-disconnect");} }
+                            }
+                        }
                         ComboBox { model: ["Genius access token","AcoustID client key","Fanart.tv API key","Spotify access token","YouTube Data API key"]; current-index <=> root.api-type; }
                         LineEdit { text <=> root.api-secret; placeholder-text: "API credential (empty removes it)"; input-type: password; height: 36px; }
                         Action { text: "Save API credential"; triggered => {root.configure-api(root.api-type==0 ? "genius" : root.api-type==1 ? "acoustid" : root.api-type==2 ? "fanart" : root.api-type==3 ? "spotify" : "youtube",root.api-secret);} }
@@ -647,7 +674,7 @@ export component MainWindow inherits Window {
                         }
                         Text { text: "Offline by default"; color: Design.text; font-size: 18px; font-weight: 700; }
                         Text { text: "No telemetry. Connections are optional. Enabled scrobblers send listening metadata and retry offline listens; secrets use your operating system's secure storage."; color: Design.muted; wrap: word-wrap; }
-                        Text { text: "Auvemir 0.6.0 · GPL-3.0"; color: Design.subtle; }
+                        Text { text: "Auvemir 0.7.0 · GPL-3.0"; color: Design.subtle; }
                     }
                     if root.collections.length > 0: VerticalLayout {
                         spacing: 8px;
@@ -745,6 +772,8 @@ export component MainWindow inherits Window {
                                 if root.editing-playlist: Action { height: 44px; text: "↑"; width: 28px; enabled: i > 0; triggered => {root.action("playlist-entry:up:" + i);} }
                                 if root.editing-playlist: Action { height: 44px; text: "↓"; width: 28px; enabled: i + 1 < root.tracks.length; triggered => {root.action("playlist-entry:down:" + i);} }
                                 if root.editing-playlist: Action { height: 44px; text: "×"; width: 32px; triggered => {root.action("playlist-entry:remove:" + i);} }
+                                if track.downloaded: Action { height: 44px; text: "Remove offline"; width: 92px; triggered => {root.action("download-remove-review:" + track.id);} }
+                                if (track.kind == "podcast" || track.kind == "audiobook") && !track.downloaded: Action { height: 44px; text: "↓"; width: 32px; triggered => {root.action("download-add:" + track.id);} }
                                 if root.page == 7: Action { height: 44px; text: "Trash"; width: 54px; triggered => {root.action("recording-trash:" + track.id);} }
                                 if root.page == 5: Action { height: 44px; text: "⋯"; width: 32px; triggered => {root.edit-station(track.id);root.radio-editor=true;} }
                             }
@@ -819,7 +848,7 @@ export component MainWindow inherits Window {
                         Action { text: "Import server bookmark"; enabled: root.current-id != ""; triggered => {root.action("server-bookmark-pull");} }
                         Action { text: "Replace server bookmark"; enabled: root.current-id != ""; triggered => {root.action("server-bookmark-push");} }
                     }
-                    HorizontalLayout { spacing: 8px; if root.has-embedded-chapters: Action { text: "Chapters"; triggered => {root.player-expanded=false;root.action("book-chapters");} } if root.can-download: Action { text: root.downloading ? "Pause download" : "Download"; triggered => {root.action("download");} } Rectangle {} }
+                    HorizontalLayout { spacing: 8px; if root.has-embedded-chapters: Action { text: "Chapters"; triggered => {root.player-expanded=false;root.action("book-chapters");} } if root.can-download: Action { text: "Queue download"; triggered => {root.action("download");} } Rectangle {} }
                     if !root.mobile && root.show-lyrics: HorizontalLayout { Action { text: "Lyrics −0.5s"; triggered => {root.action("lyrics-earlier");} } Action { text: "Lyrics +0.5s"; triggered => {root.action("lyrics-later");} } Rectangle {} }
                     if !root.mobile && root.show-lyrics: Action { text: "Edit lyrics"; enabled: root.current-id != ""; triggered => {root.lyrics-edit-id=root.current-id;root.lyrics-draft=root.lyrics;root.lyrics-editor=true;} }
                 }

@@ -260,3 +260,7 @@ pub fn user_transport() {
 pub fn reduced_motion() -> Result<bool> {
     call(|env, app| Ok(env.call_method(app, "reducedMotion", "()Z", &[])?.z()?))
 }
+
+pub fn network_unmetered() -> Result<bool> {
+    call(|env, app| Ok(env.call_method(app, "networkUnmetered", "()Z", &[])?.z()?))
+}

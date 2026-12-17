@@ -8,9 +8,9 @@ A native **Rust and Slint audio player** for your local music library, personal 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Rust 1.99](https://img.shields.io/badge/Rust-1.99-orange)](Cargo.toml)
 [![Slint 1.18.1](https://img.shields.io/badge/Slint-1.18.1-green)](crates/desktop/Cargo.toml)
-![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-brightgreen)
+![Version 0.7.0](https://img.shields.io/badge/version-0.7.0-brightgreen)
 
-![Auvemir home with a personal library, an original matte vinyl play button, rounded controls and AMOLED black](docs/screenshots/desktop-home.png)
+![Auvemir home with a personal library, an original matte vinyl play button, rounded controls and AMOLED black](https://github.com/deactivated0/Auvemir/releases/latest/download/desktop-home.png)
 
 **Development preview:** build and verification results are documented honestly. Source support for desktop, Android and iOS does not imply signing, receiver validation or physical-device certification. See [verification](docs/TRANSFORMATION.md), [platform status](docs/PLATFORMS.md) and [feature details](docs/FEATURES.md).
 
@@ -27,20 +27,20 @@ A native **Rust and Slint audio player** for your local music library, personal 
 
 | Library | Light appearance |
 | --- | --- |
-| ![Dark library with imported demo albums and sorting controls](docs/screenshots/desktop-library.png) | ![The same real library in light appearance](docs/screenshots/desktop-light.png) |
+| ![Dark library with imported demo albums and sorting controls](https://github.com/deactivated0/Auvemir/releases/latest/download/desktop-library.png) | ![The same real library in light appearance](https://github.com/deactivated0/Auvemir/releases/latest/download/desktop-light.png) |
 
 | Phone home | Expanded player |
 | --- | --- |
-| ![Responsive phone home layout](docs/screenshots/phone-home.png) | ![Expanded phone player with actual demo audio](docs/screenshots/phone-player.png) |
+| ![Responsive phone home layout](https://github.com/deactivated0/Auvemir/releases/latest/download/phone-home.png) | ![Expanded phone player with actual demo audio](https://github.com/deactivated0/Auvemir/releases/latest/download/phone-player.png) |
 
 These are real application captures using twelve generated demo tracks and procedural covers. Phone captures exercise the responsive Linux renderer; they do not certify mobile hardware. Reproduce them with the [capture guide](docs/CAPTURES.md).
 
-[Browse screenshots of every section, settings page, and color theme](docs/screenshots/SECTIONS.md).
+[Download the latest complete screenshot gallery](https://github.com/deactivated0/Auvemir/releases/latest) or [browse the repository gallery](docs/screenshots/SECTIONS.md).
 
 <details>
 <summary>See navigation and subtitle motion</summary>
 
-![Real navigation between library, settings and home with gentle subtitle transitions](docs/screenshots/navigation.gif)
+![Real navigation between library, settings and home with gentle subtitle transitions](https://github.com/deactivated0/Auvemir/releases/latest/download/navigation.gif)
 
 A short recording of the implemented interface. This GIF is not a frame-rate benchmark.
 </details>
@@ -54,7 +54,7 @@ A short recording of the implemented interface. This GIF is not a frame-rate ben
 | Formats | Native MP3, MP2, FLAC, WAV, Vorbis, AAC, ALAC, AIFF and mono/stereo Ogg Opus. Optional system FFmpeg supplies additional decoders after native decoding fails. |
 | Personal servers | Navidrome/Subsonic, WebDAV/Nextcloud folder browsing, Audiobookshelf libraries/tracks/progress and configurable Invidious search/trending. Results are paged. |
 | Spoken audio and radio | LibriVox, podcast directory search, RSS/Atom subscriptions, OPML, Radio Browser failover, custom stations and radio M3U/JSON import/export. |
-| Downloads | One active transfer, progress, pause, validated HTTP Range resume, disk-space checks, 2 GiB limit, atomic completion and BLAKE3 manifests. |
+| Downloads | Persistent queue, pause, resume and removal, configurable storage limits, mobile metered-network controls, disk-space checks and BLAKE3 manifests. |
 | Ambient and recording | Generated noise, imported loops, per-layer volume, saved presets, explicit microphone start, pause/resume, level meter and recoverable WAV recording. |
 | Lyrics and metadata | Local LRC, LRCLIB synchronized lyrics, timing adjustments, MusicBrainz, native AcoustID fingerprints, artwork providers and playlist metadata imports. API credentials are user supplied. |
 | Optional sharing | Encrypted metadata sync, encrypted Listen Together rooms with matching local audio, Chromecast control/relay, iOS AirPlay routing and desktop Discord presence. |
