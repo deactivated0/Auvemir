@@ -210,9 +210,9 @@ fn background_engine() -> Result<MobileEngine> {
             crate::platform::shutdown();
             worker_alive.store(false, Ordering::Release);
         })?;
-    let native_tx = sender.clone();
+    let native_tx = reliable_sender(sender.clone())?;
     crate::platform::register(move |a, b, n| {
-        let _ = native_tx.try_send(Command::Native(a, b, n));
+        let _ = native_tx.send(Command::Native(a, b, n));
     });
     let engine = MobileEngine { sender, ui, alive };
     *slot = Some(engine.clone());
@@ -221,6 +221,22 @@ fn background_engine() -> Result<MobileEngine> {
 #[cfg(target_os = "android")]
 pub(crate) fn start_background() -> Result<()> {
     background_engine().map(|_| ())
+}
+
+/// Forward native events without blocking platform callbacks or dropping
+/// focus and transport changes when the state command queue is full.
+fn reliable_sender(target: SyncSender<Command>) -> Result<mpsc::Sender<Command>> {
+    let (sender, receiver) = mpsc::channel::<Command>();
+    std::thread::Builder::new()
+        .name("native-events".into())
+        .spawn(move || {
+            while let Ok(command) = receiver.recv() {
+                if target.send(command).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(sender)
 }
 
 fn submit(sender: &SyncSender<Command>, cmd: Command, weak: &slint::Weak<MainWindow>) {
@@ -379,10 +395,10 @@ pub fn run() -> Result<()> {
     bind!(on_configure_service,kind,name,url,user,secret=>Command::Configure(kind.to_string(),name.to_string(),url.to_string(),user.to_string(),secret.to_string()));
     bind!(on_save_station,id,name,url,country,language,tags,logo=>Command::SaveStation(Station{id:if id.is_empty(){format!("custom:{}",stable_id("station",&format!("{}:{}",url,std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos())))}else{id.to_string()},name:name.to_string(),url:url.to_string(),country:country.to_string(),language:language.to_string(),tags:tags.to_string(),logo:(!logo.is_empty()).then(||logo.to_string()),custom:true,favorite:false}));
     #[cfg(not(target_os = "android"))]
-    let native_tx = sender.clone();
+    let native_tx = reliable_sender(sender.clone())?;
     #[cfg(not(target_os = "android"))]
     crate::platform::register(move |a, b, n| {
-        let _ = native_tx.try_send(Command::Native(a, b, n));
+        let _ = native_tx.send(Command::Native(a, b, n));
     });
     bind!(on_configure_api,kind,secret=>Command::ConfigureApi(kind.to_string(),secret.to_string()));
     bind!(on_room_action,action,value=>Command::RoomAction(action.to_string(),value.to_string()));
@@ -402,9 +418,9 @@ pub fn run() -> Result<()> {
         .send(Command::UiAttached)
         .map_err(|_| anyhow::anyhow!("Audio worker unavailable"))?;
     ui.show()?;
-    let control_tx = sender.clone();
+    let control_tx = reliable_sender(sender.clone())?;
     crate::controls::init(ui.window(), move |event| {
-        let _ = control_tx.try_send(Command::MediaControl(event));
+        let _ = control_tx.send(Command::MediaControl(event));
     });
     #[cfg(not(target_os = "android"))]
     let worker = std::thread::Builder::new()
@@ -1143,8 +1159,13 @@ impl Worker {
                 if let Some(c) = &self.download_cancel {
                     let _ = c.send(true);
                 }
-                self.persist()?;
+                if let Err(error) = self.persist() {
+                    tracing::warn!(%error, "Could not save state on shutdown");
+                }
                 self.audio.stop_all();
+                if let Some(cancel) = &self.automatic_cancel {
+                    let _ = cancel.send(true);
+                }
                 if let Some(r) = self.recorder.take()
                     && let Ok((path, _)) = r.stop()
                     && let Ok(m) = auvemir_core::library::read_media(&path, MediaKind::Recording)
@@ -1157,9 +1178,17 @@ impl Worker {
                 if let Err(e) = self.handle(c) {
                     self.status = e.to_string();
                 }
-                self.render()?;
+                if let Err(error) = self.render() {
+                    tracing::warn!(%error, "Could not update interface");
+                }
             }
-            self.tick()?;
+            if let Err(error) = self.tick() {
+                tracing::warn!(%error, "State update failed");
+                self.status = format!("State update failed: {error}");
+                self.next_podcast_refresh = Instant::now() + Duration::from_secs(60);
+                self.next_scrobble = Instant::now() + Duration::from_secs(30);
+                let _ = self.render();
+            }
         }
         if let Some(cast) = self.cast.take() {
             self.runtime.block_on(cast.close());
