@@ -15,9 +15,20 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt
       - run: rustup target add --toolchain 1.99.0 wasm32-unknown-unknown
-      - uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
-        with:
-          version: latest
+      - name: Install pinned wasm-pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=wasm-pack-v0.15.2-x86_64-unknown-linux-musl.tar.gz
+          metadata="$(gh api repos/rustwasm/wasm-pack/releases/tags/v0.15.2)"
+          digest="$(jq -er --arg name "$asset" '.assets[] | select(.name == $name) | .digest | select(startswith("sha256:")) | sub("^sha256:"; "")' <<< "$metadata")"
+          url="$(jq -er --arg name "$asset" '.assets[] | select(.name == $name) | .browser_download_url' <<< "$metadata")"
+          curl --fail --location --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/$asset"
+          echo "$digest  $RUNNER_TEMP/$asset" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/wasm-pack-bin"
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/wasm-pack-bin" --strip-components=1
+          echo "$RUNNER_TEMP/wasm-pack-bin" >> "$GITHUB_PATH"
       - name: Validate browser source
         working-directory: platforms/web
         run: |

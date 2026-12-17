@@ -21,6 +21,56 @@ pub struct Progress {
 struct PartialInfo {
     validator: Option<String>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DownloadManifest {
+    media_id: String,
+    bytes: u64,
+    blake3: String,
+}
+
+async fn file_digest(path: PathBuf, limit: u64) -> Result<(u64, String)> {
+    tokio::task::spawn_blocking(move || -> Result<(u64, String)> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut block = [0u8; 65536];
+        let mut bytes = 0u64;
+        loop {
+            let n = file.read(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            bytes = bytes.saturating_add(n as u64);
+            if bytes > limit {
+                bail!("Download exceeds size limit");
+            }
+            hasher.update(&block[..n]);
+        }
+        Ok((bytes, hasher.finalize().to_hex().to_string()))
+    })
+    .await?
+}
+
+async fn verify_download(path: &Path, id: &str, limit: u64) -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    let manifest_file = tokio::fs::File::open(path.with_extension("manifest.json"))
+        .await
+        .map_err(|_| anyhow::anyhow!("Download manifest missing or unreadable"))?;
+    let mut bytes = Vec::new();
+    manifest_file.take(4097).read_to_end(&mut bytes).await?;
+    if bytes.len() > 4096 {
+        bail!("Download manifest exceeds size limit");
+    }
+    let manifest: DownloadManifest = serde_json::from_slice(&bytes)?;
+    if manifest.media_id != id || manifest.bytes == 0 || manifest.bytes > limit {
+        bail!("Download manifest does not match this item");
+    }
+    let (size, digest) = file_digest(path.to_owned(), limit).await?;
+    if size != manifest.bytes || digest != manifest.blake3 {
+        bail!("Download integrity verification failed");
+    }
+    Ok(())
+}
 #[derive(Clone)]
 pub struct Downloader {
     client: reqwest::Client,
@@ -59,9 +109,6 @@ impl Downloader {
         let url = validate_url(&m.location, self.allow_local)?;
         tokio::fs::create_dir_all(dir).await?;
         const RESERVE: u64 = 16 * 1024 * 1024;
-        if fs2::available_space(dir)? < RESERVE {
-            bail!("Not enough free space for a download");
-        }
         let key = stable_id("download", &m.id);
         let final_path = dir.join(format!("{key}.audio"));
         let partial = dir.join(format!("{key}.part"));
@@ -73,7 +120,13 @@ impl Downloader {
             .and_then(|b| serde_json::from_slice::<PartialInfo>(&b).ok())
             .unwrap_or_default();
         if final_path.is_file() {
+            verify_download(&final_path, &m.id, self.max_bytes)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}; remove the managed download and retry"))?;
             return Ok(final_path);
+        }
+        if fs2::available_space(dir)? < RESERVE {
+            bail!("Not enough free space for a download");
         }
         let mut received = tokio::fs::metadata(&partial)
             .await
@@ -188,31 +241,24 @@ impl Downloader {
         file.flush().await?;
         file.sync_all().await?;
         drop(file);
+        // Publish the audio only after its durable manifest is written.
+        let (size, checksum) = file_digest(partial.clone(), self.max_bytes).await?;
+        if size != received {
+            bail!("Partial file changed before finalization");
+        }
+        let manifest = DownloadManifest {
+            media_id: m.id.clone(),
+            bytes: size,
+            blake3: checksum,
+        };
+        let mut manifest_file =
+            tokio::fs::File::create(final_path.with_extension("manifest.json")).await?;
+        manifest_file
+            .write_all(&serde_json::to_vec_pretty(&manifest)?)
+            .await?;
+        manifest_file.sync_all().await?;
+        drop(manifest_file);
         tokio::fs::rename(&partial, &final_path).await?;
-        // A manifest verifies the exact bytes retained locally, including resumed data.
-        let hash_path = final_path.clone();
-        let checksum = tokio::task::spawn_blocking(move || -> Result<String> {
-            use std::io::Read;
-            let mut f = std::fs::File::open(hash_path)?;
-            let mut hasher = blake3::Hasher::new();
-            let mut block = [0u8; 65536];
-            loop {
-                let n = f.read(&mut block)?;
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&block[..n]);
-            }
-            Ok(hasher.finalize().to_hex().to_string())
-        })
-        .await??;
-        tokio::fs::write(
-            final_path.with_extension("manifest.json"),
-            serde_json::to_vec_pretty(
-                &serde_json::json!({"media_id":m.id,"bytes":received,"blake3":checksum}),
-            )?,
-        )
-        .await?;
         let _ = tokio::fs::remove_file(&metadata_path).await;
         progress(Progress { received, total });
         Ok(final_path)
@@ -310,6 +356,35 @@ mod tests {
         let (_tx, rx) = watch::channel(false);
         let mut d = downloader();
         d.max_bytes = 3;
+        assert!(d.download(&m, dir.path(), rx, |_| {}).await.is_err());
+    }
+    #[tokio::test]
+    async fn existing_download_requires_matching_manifest_and_checksum() {
+        let url =
+            serve(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nABCD").await;
+        let m = Media::new(MediaKind::Podcast, "test", &url, "Episode");
+        let dir = tempfile::tempdir().unwrap();
+        let d = downloader();
+        let (_tx, rx) = watch::channel(false);
+        let path = d
+            .download(&m, dir.path(), rx.clone(), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(
+            d.download(&m, dir.path(), rx.clone(), |_| {})
+                .await
+                .unwrap(),
+            path
+        );
+        tokio::fs::write(&path, b"ABCE").await.unwrap();
+        assert!(
+            d.download(&m, dir.path(), rx.clone(), |_| {})
+                .await
+                .is_err()
+        );
+        tokio::fs::remove_file(path.with_extension("manifest.json"))
+            .await
+            .unwrap();
         assert!(d.download(&m, dir.path(), rx, |_| {}).await.is_err());
     }
     #[tokio::test]

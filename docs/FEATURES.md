@@ -18,7 +18,7 @@
 | Capture | Explicit capture, pause/resume, level meter, buffer pool, writer, normal-exit finalization, recovery of interrupted WAV files, native file export and Android recording notification actions | Physical device tests, trash/share, waveform and interruption/device recovery |
 | Lyrics | Embedded lyrics, LRCLIB/LRC/cache, virtualized timed lines, offset persistence, import/export, local editor, coalesced bounded lookups and tap-to-seek | Fresh native UI interaction checks and broader LRC corpus |
 | Queue/playlists | Add/remove/reorder/play-next, shuffle/repeat/clear, restored queue, saved playlist management/M3U | Entry editor, CUE and remote playlist sync |
-| Downloads | Pause/resume/entity checks, limits, free-space checks, BLAKE3 manifest and identity preservation | Queue UI, checksum revalidation, quotas/retention and mobile scheduling |
+| Downloads | Pause/resume/entity checks, limits, free-space checks, BLAKE3 manifest verification and identity preservation | Queue UI, quotas/retention and mobile scheduling |
 | Artwork | Bounded image decoding, local thumbnails, coalesced requests, four network slots and 128 MiB disk cache | Exact visible-row fetching, cancellation and full LRU behavior |
 | History/scrobbling | Actual listening-time history/statistics, JSON backup/import, persistent retry queue, multi-service ListenBrainz/Last.fm/Libre.fm/Maloja adapters and now-playing submissions | Live accounts, Last.fm authorization UI, detailed genre/album analytics |
 | OS | MPRIS/SMTC/macOS transport/metadata adapters, native audio and dialogs | Full platform/device verification, notifications, audio focus/routes and mobile background lifecycle |
