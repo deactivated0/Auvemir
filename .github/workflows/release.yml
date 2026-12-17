@@ -10,6 +10,7 @@ permissions:
 jobs:
   mobile:
     uses: ./.github/workflows/mobile.yml
+    secrets: inherit
   web:
     uses: ./.github/workflows/web.yml
   build:

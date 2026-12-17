@@ -346,6 +346,90 @@ impl Server {
             .map(str::to_owned)
             .context("Server did not return the new playlist ID")
     }
+    fn bookmark_song_id(&self, media: &Media) -> Result<String> {
+        if self.protocol != "subsonic" || media.provider != format!("server:{}", self.id) {
+            bail!("This track does not belong to a Subsonic server");
+        }
+        let location = Url::parse(&media.location)?;
+        let segments: Vec<_> = location
+            .path_segments()
+            .context("Invalid song identity")?
+            .collect();
+        if location.scheme() != "auvemir"
+            || location.host_str() != Some("server")
+            || segments.len() != 2
+            || segments[0] != self.id
+            || segments[1].is_empty()
+            || segments[1].len() > 256
+            || location.query().is_some()
+            || location.fragment().is_some()
+        {
+            bail!("Invalid Subsonic song identity");
+        }
+        Ok(segments[1].to_owned())
+    }
+
+    /// Subsonic permits one bookmark per song. Reading never changes server state.
+    pub async fn read_song_bookmark(
+        &self,
+        secret: &str,
+        media: &Media,
+    ) -> Result<Option<(u64, String)>> {
+        let id = self.bookmark_song_id(media)?;
+        let response = read(
+            self.client(secret)?
+                .get(self.subsonic("getBookmarks", secret)?),
+        )
+        .await?;
+        let root = &response["subsonic-response"];
+        if root["status"] != "ok" {
+            bail!("The server rejected the bookmark request");
+        }
+        let entries = root["bookmarks"]["bookmark"].as_array();
+        Ok(entries
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["entry"]["id"].as_str() == Some(&id))
+            })
+            .and_then(|row| {
+                row["position"].as_u64().map(|position| {
+                    (
+                        position,
+                        row["comment"]
+                            .as_str()
+                            .unwrap_or("Server bookmark")
+                            .chars()
+                            .take(200)
+                            .collect(),
+                    )
+                })
+            }))
+    }
+
+    /// Explicitly replaces the server's bookmark for this song.
+    pub async fn write_song_bookmark(
+        &self,
+        secret: &str,
+        media: &Media,
+        position: u64,
+        comment: &str,
+    ) -> Result<()> {
+        let id = self.bookmark_song_id(media)?;
+        if comment.chars().count() > 200 {
+            bail!("Bookmark names must be at most 200 characters");
+        }
+        let mut url = self.subsonic("createBookmark", secret)?;
+        url.query_pairs_mut().extend_pairs([
+            ("id", id.as_str()),
+            ("position", &position.to_string()),
+            ("comment", comment),
+        ]);
+        let response = read(self.client(secret)?.get(url)).await?;
+        if response["subsonic-response"]["status"] != "ok" {
+            bail!("The server rejected the bookmark update");
+        }
+        Ok(())
+    }
     fn song(&self, song: &Value) -> Option<Media> {
         let id = song["id"].as_str()?;
         let mut m = Media::new(

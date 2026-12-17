@@ -5,6 +5,36 @@ use crate::{
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
+#[derive(Clone, Debug, Default)]
+pub struct RadioFilters {
+    pub name: String,
+    pub country: String,
+    pub tag: String,
+    pub language: String,
+    pub codec: String,
+    pub min_bitrate: u32,
+    pub order: RadioOrder,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub enum RadioOrder {
+    #[default]
+    Votes,
+    Trending,
+    Clicks,
+    Bitrate,
+    Name,
+}
+impl RadioOrder {
+    fn query(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Votes => ("votes", "true"),
+            Self::Trending => ("clicktrend", "true"),
+            Self::Clicks => ("clickcount", "true"),
+            Self::Bitrate => ("bitrate", "true"),
+            Self::Name => ("name", "false"),
+        }
+    }
+}
 #[derive(Clone)]
 pub struct Providers {
     pub client: reqwest::Client,
@@ -16,18 +46,23 @@ impl Providers {
         })
     }
     pub async fn radio_search(&self, name: &str, country: &str, tag: &str) -> Result<Vec<Station>> {
-        self.radio_ordered(name, country, tag, "votes").await
+        self.radio_filtered(&RadioFilters {
+            name: name.into(),
+            country: country.into(),
+            tag: tag.into(),
+            ..Default::default()
+        })
+        .await
     }
     pub async fn radio_trending(&self) -> Result<Vec<Station>> {
-        self.radio_ordered("", "", "", "clicktrend").await
+        self.radio_filtered(&RadioFilters {
+            order: RadioOrder::Trending,
+            ..Default::default()
+        })
+        .await
     }
-    async fn radio_ordered(
-        &self,
-        name: &str,
-        country: &str,
-        tag: &str,
-        order: &str,
-    ) -> Result<Vec<Station>> {
+    pub async fn radio_filtered(&self, filters: &RadioFilters) -> Result<Vec<Station>> {
+        let (order, reverse) = filters.order.query();
         let mut last = None;
         for host in [
             "de1.api.radio-browser.info",
@@ -41,16 +76,21 @@ impl Providers {
                     ("limit", "100"),
                     ("hidebroken", "true"),
                     ("order", order),
-                    ("reverse", "true"),
+                    ("reverse", reverse),
                 ]);
-            if !name.trim().is_empty() {
-                req = req.query(&[("name", name.trim())]);
+            for (key, value) in [
+                ("name", filters.name.as_str()),
+                ("country", filters.country.as_str()),
+                ("tag", filters.tag.as_str()),
+                ("language", filters.language.as_str()),
+                ("codec", filters.codec.as_str()),
+            ] {
+                if !value.trim().is_empty() {
+                    req = req.query(&[(key, value.trim())]);
+                }
             }
-            if !country.trim().is_empty() {
-                req = req.query(&[("country", country.trim())]);
-            }
-            if !tag.trim().is_empty() {
-                req = req.query(&[("tag", tag.trim())]);
+            if filters.min_bitrate > 0 {
+                req = req.query(&[("bitrateMin", filters.min_bitrate)]);
             }
             let response = req.send().await;
             match response {
@@ -690,6 +730,13 @@ pub fn parse_podcast_chapters(bytes: &[u8]) -> Result<Vec<crate::library::Embedd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radio_sort_orders_are_whitelisted() {
+        assert_eq!(RadioOrder::Name.query(), ("name", "false"));
+        assert_eq!(RadioOrder::Trending.query(), ("clicktrend", "true"));
+        assert_eq!(RadioOrder::Bitrate.query(), ("bitrate", "true"));
+    }
 
     #[test]
     fn test_genres_defined() {

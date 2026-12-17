@@ -131,6 +131,17 @@ export component MainWindow inherits Window {
     property <bool> mobile: root.native-mobile;
     changed width => { root.mobile = root.native-mobile || root.width < 760px; }
     in-out property <bool> player-expanded: false;
+    in property <bool> silence-active;
+    in property <bool> can-silence;
+    in-out property <bool> radio-filters-open: false;
+    in-out property <string> radio-filter-name;
+    in-out property <string> radio-filter-country;
+    in-out property <string> radio-filter-tag;
+    in-out property <string> radio-filter-language;
+    in-out property <string> radio-filter-codec;
+    in-out property <string> radio-filter-bitrate;
+    in-out property <int> radio-filter-order: 0;
+    callback radio-filters(string,string,string,string,string,string,int);
     in-out property <bool> radio-editor: false;
     in-out property <bool> show-lyrics: false;
     callback navigate(int);
@@ -404,7 +415,25 @@ export component MainWindow inherits Window {
                         Action { text: "Trending"; triggered => {root.action("radio-trending");} }
                         Action { text: "Countries"; triggered => {root.action("radio-countries");} }
                         Action { text: "Genres"; triggered => {root.action("radio-genres");} }
+                        Action { text: root.radio-filters-open ? "Hide filters" : "Filters"; triggered => {root.radio-filters-open = !root.radio-filters-open;} }
                         Rectangle {}
+                    }
+                    if root.page == 5 && root.radio-filters-open: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout { spacing: 6px;
+                            LineEdit { text <=> root.radio-filter-name; placeholder-text: "Station name"; }
+                            LineEdit { text <=> root.radio-filter-country; placeholder-text: "Country"; }
+                        }
+                        HorizontalLayout { spacing: 6px;
+                            LineEdit { text <=> root.radio-filter-tag; placeholder-text: "Genre or tag"; }
+                            LineEdit { text <=> root.radio-filter-language; placeholder-text: "Language"; }
+                        }
+                        HorizontalLayout { spacing: 6px;
+                            LineEdit { text <=> root.radio-filter-codec; placeholder-text: "Codec, e.g. MP3"; }
+                            LineEdit { text <=> root.radio-filter-bitrate; placeholder-text: "Min kbps"; }
+                        }
+                        ComboBox { model: ["Most votes", "Trending", "Most clicks", "Highest bitrate", "Name"]; current-index <=> root.radio-filter-order; }
+                        Action { text: "Apply radio filters"; triggered => {root.radio-filters(root.radio-filter-name,root.radio-filter-country,root.radio-filter-tag,root.radio-filter-language,root.radio-filter-codec,root.radio-filter-bitrate,root.radio-filter-order);} }
                     }
                     if root.page == 9: HorizontalLayout { spacing: 6px;
                         Action { text: "All"; triggered => {root.action("search-kind:all");} }
@@ -618,7 +647,7 @@ export component MainWindow inherits Window {
                         }
                         Text { text: "Offline by default"; color: Design.text; font-size: 18px; font-weight: 700; }
                         Text { text: "No telemetry. Connections are optional. Enabled scrobblers send listening metadata and retry offline listens; secrets use your operating system's secure storage."; color: Design.muted; wrap: word-wrap; }
-                        Text { text: "Auvemir 0.5.0 · GPL-3.0"; color: Design.subtle; }
+                        Text { text: "Auvemir 0.6.0 · GPL-3.0"; color: Design.subtle; }
                     }
                     if root.collections.length > 0: VerticalLayout {
                         spacing: 8px;
@@ -785,6 +814,11 @@ export component MainWindow inherits Window {
                         Action { text: "Mark unfinished"; triggered => {root.action("book-uncomplete");} }
                     }
                     HorizontalLayout { spacing: 8px; Action { text: "Lyrics"; triggered => {root.show-lyrics=!root.show-lyrics;root.action("lyrics");} } Action { text: "Bookmark"; enabled: root.can-seek; triggered => {root.bookmark(root.bookmark-name == "" ? root.elapsed : root.bookmark-name);} } Rectangle {} }
+                    if root.can-silence: Action { text: root.silence-active ? "Stop silence skip" : "Analyze and skip silence"; triggered => {root.action("silence-skip");} }
+                    HorizontalLayout { spacing: 8px;
+                        Action { text: "Import server bookmark"; enabled: root.current-id != ""; triggered => {root.action("server-bookmark-pull");} }
+                        Action { text: "Replace server bookmark"; enabled: root.current-id != ""; triggered => {root.action("server-bookmark-push");} }
+                    }
                     HorizontalLayout { spacing: 8px; if root.has-embedded-chapters: Action { text: "Chapters"; triggered => {root.player-expanded=false;root.action("book-chapters");} } if root.can-download: Action { text: root.downloading ? "Pause download" : "Download"; triggered => {root.action("download");} } Rectangle {} }
                     if !root.mobile && root.show-lyrics: HorizontalLayout { Action { text: "Lyrics −0.5s"; triggered => {root.action("lyrics-earlier");} } Action { text: "Lyrics +0.5s"; triggered => {root.action("lyrics-later");} } Rectangle {} }
                     if !root.mobile && root.show-lyrics: Action { text: "Edit lyrics"; enabled: root.current-id != ""; triggered => {root.lyrics-edit-id=root.current-id;root.lyrics-draft=root.lyrics;root.lyrics-editor=true;} }

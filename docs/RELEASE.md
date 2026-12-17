@@ -10,3 +10,16 @@ The integrated source is on the default `Main` branch. [TRANSFORMATION.md](TRANS
 6. Review the draft's platform scope, checksums, notices and corresponding source before publication. State any unsigned or development-only artifacts clearly.
 
 The Linux package checks extract and execute artifacts; they do not establish clean-system installation or physical-device readiness. Current responsive phone captures come from the Linux renderer. Signing credentials, private media and account secrets are excluded from the repository.
+
+## Android signing
+
+For production Android builds, configure the repository secrets
+`AUVEMIR_ANDROID_KEYSTORE_BASE64` and `AUVEMIR_ANDROID_KEYSTORE_PASSWORD`.
+Optionally set `AUVEMIR_ANDROID_KEY_ALIAS` if the alias differs from `auvemir`.
+The release workflow uses the same private keystore for every architecture.
+Without these secrets, packages use a development key and are labeled accordingly.
+Keep the production keystore and its password in secure storage. Existing installs
+signed with a different key cannot be updated in place.
+
+Apple and desktop distribution signing still require the appropriate platform
+identities and, for iOS, provisioning. Never commit private keys or profiles.

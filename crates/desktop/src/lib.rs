@@ -17,6 +17,7 @@ mod radio_stream;
 mod recorder;
 mod recording_files;
 mod rooms;
+mod silence;
 mod transport;
 mod ui_target;
 mod wake;
