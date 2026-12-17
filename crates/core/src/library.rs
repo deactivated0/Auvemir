@@ -69,6 +69,11 @@ pub fn scan_batched_excluding(
     mut emit: impl FnMut(Scanned) -> Result<()>,
 ) -> Result<()> {
     let root = root.canonicalize().context("Cannot open import path")?;
+    // Windows canonical paths use a different prefix than user-selected paths.
+    let exclusions: Vec<PathBuf> = exclusions
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect();
     if exclusions.iter().any(|excluded| root.starts_with(excluded)) {
         return Ok(());
     }
