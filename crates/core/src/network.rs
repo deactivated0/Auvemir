@@ -98,7 +98,7 @@ pub fn client(allow_local: bool) -> Result<reqwest::Client> {
 
 fn build_client(allow_local: bool) -> Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
-        .user_agent("Auvemir/0.3.0 (open-source audio player)")
+        .user_agent(concat!("Auvemir/", env!("CARGO_PKG_VERSION"), " (open-source audio player)"))
         .connect_timeout(Duration::from_secs(12))
         .read_timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {

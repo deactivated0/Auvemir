@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Verify existing managed downloads against their BLAKE3 manifests before reuse.
+- Write and sync download manifests before publishing completed audio files.
+
 ## 0.3.0
 
 - Refresh interface styling, motion feedback and artwork highlights.
