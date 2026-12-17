@@ -24,6 +24,7 @@ pub struct Prepared {
     pub source: Box<dyn Source + Send>,
     pub duration_ms: u64,
     pub settings: Arc<crate::dsp::Settings>,
+    pub radio_title: Option<Arc<std::sync::Mutex<Option<String>>>>,
 }
 
 pub async fn prepare(media: Media, offset_ms: u64, looping: bool) -> Result<Prepared> {
@@ -55,6 +56,39 @@ pub async fn prepare_config(
         } else {
             url
         };
+        if media.kind == auvemir_core::model::MediaKind::Radio
+            && (url.path().to_ascii_lowercase().ends_with(".m3u8")
+                || url.path().to_ascii_lowercase().ends_with(".m3u"))
+        {
+            let source = crate::hls::open(client, url, local).await?;
+            return tokio::task::spawn_blocking(move || buffer(source, 0, false, settings, 1.))
+                .await?;
+        }
+        if media.kind == auvemir_core::model::MediaKind::Radio {
+            let (reader, title) = crate::radio_stream::open(client, url).await?;
+            return tokio::task::spawn_blocking(move || {
+                use std::io::BufRead;
+                let mut reader = std::io::BufReader::new(reader);
+                let header = reader.fill_buf()?;
+                let decoder: Box<dyn Source + Send> = if header.starts_with(b"OggS")
+                    && header.windows(8).take(128).any(|s| s == b"OpusHead")
+                {
+                    Box::new(crate::opus_audio::OpusAudio::open(reader)?)
+                } else {
+                    Box::new(
+                        Decoder::builder()
+                            .with_data(reader)
+                            .with_seekable(false)
+                            .build()
+                            .context("Unsupported radio stream codec")?,
+                    )
+                };
+                let mut prepared = buffer(decoder, 0, false, settings, 1.)?;
+                prepared.radio_title = Some(title);
+                Ok(prepared)
+            })
+            .await?;
+        }
         let stream = HttpStream::new(client, url).await?;
         let reader = StreamDownload::from_stream(
             stream,
@@ -71,8 +105,8 @@ pub async fn prepare_config(
             let header=reader.fill_buf()?;
             let decoder:Box<dyn Source+Send>=if header.starts_with(b"OggS") && header.windows(8).take(128).any(|s|s==b"OpusHead") {
                 Box::new(crate::opus_audio::OpusAudio::open(reader)?)
-            }else{Box::new(Decoder::builder().with_data(reader).with_seekable(false).build().context("Stream codec is unsupported or the URL is a playlist rather than audio")?)};
-            {let mut p=buffer(decoder,0,false,settings,1.)?;if p.duration_ms==0{p.duration_ms=media.duration_ms;}Ok(p)}
+            }else{Box::new(Decoder::builder().with_data(reader).with_seekable(media.kind.long_form()).build().context("Stream codec is unsupported or the URL is a playlist rather than audio")?)};
+            {let mut p=buffer(decoder,offset_ms,false,settings,1.)?;if p.duration_ms==0{p.duration_ms=media.duration_ms;}Ok(p)}
         }).await?
     } else {
         tokio::task::spawn_blocking(move || {
@@ -210,6 +244,7 @@ fn buffer(
         }),
         duration_ms,
         settings,
+        radio_title: None,
     })
 }
 
@@ -279,6 +314,9 @@ pub struct Audio {
     pub dsp: Arc<crate::dsp::Settings>,
     active_dsp: Option<Arc<crate::dsp::Settings>>,
     speed_origin: u64,
+    crossfade: Option<(Player, u64, Arc<crate::dsp::Settings>)>,
+    crossfade_mix: f32,
+    radio_title: Option<Arc<std::sync::Mutex<Option<String>>>>,
 }
 impl Audio {
     pub fn new() -> Self {
@@ -296,7 +334,13 @@ impl Audio {
             dsp: Arc::new(crate::dsp::Settings::default()),
             active_dsp: None,
             speed_origin: 0,
+            crossfade: None,
+            crossfade_mix: 0.,
+            radio_title: None,
         }
+    }
+    pub fn radio_title(&self) -> Option<String> {
+        self.radio_title.as_ref()?.lock().ok()?.clone()
     }
     pub fn output_devices() -> Result<Vec<(String, String)>> {
         use cpal::traits::{DeviceTrait, HostTrait};
@@ -358,9 +402,11 @@ impl Audio {
             p.settings.set_gain(i, *g);
         }
         self.active_dsp = Some(p.settings.clone());
+        let radio_title = p.radio_title.clone();
         player.append(p.source);
         self.stop();
         self.player = Some(player);
+        self.radio_title = radio_title;
         self.duration_ms = p.duration_ms;
         self.offset_ms = offset_ms;
         self.speed_origin = 0;
@@ -382,6 +428,8 @@ impl Audio {
         }
     }
     pub fn stop(&mut self) {
+        self.cancel_crossfade();
+        self.radio_title = None;
         self.offset_ms = self.position();
         if let Some(p) = self.player.take() {
             p.stop();
@@ -423,7 +471,10 @@ impl Audio {
     pub fn set_volume(&mut self, v: f32) {
         self.volume = v.clamp(0.0, 1.0);
         if let Some(p) = &self.player {
-            p.set_volume(self.volume * self.fade);
+            p.set_volume(self.volume * self.fade * (1. - self.crossfade_mix));
+        }
+        if let Some((p, _, _)) = &self.crossfade {
+            p.set_volume(self.volume * self.fade * self.crossfade_mix);
         }
         for (id, p) in &self.layers {
             p.set_volume(
@@ -583,6 +634,119 @@ pub fn decode_file(path: &std::path::Path) -> Result<Box<dyn Source + Send>> {
                 }
             }
         }
+    }
+}
+
+/// Marks the first sample of a queued track. A canceled track is skipped before
+/// it can produce audio, even if the mixer has already picked it up.
+struct BoundarySource {
+    source: Box<dyn Source + Send>,
+    state: Arc<std::sync::atomic::AtomicU8>,
+}
+impl Iterator for BoundarySource {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        use std::sync::atomic::Ordering;
+        if self.state.load(Ordering::Acquire) == 2 {
+            return None;
+        }
+        let sample = self.source.next()?;
+        if self.state.load(Ordering::Acquire) == 0
+            && self
+                .state
+                .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            && self.state.load(Ordering::Acquire) == 2
+        {
+            return None;
+        }
+        Some(sample)
+    }
+}
+impl Source for BoundarySource {
+    fn current_span_len(&self) -> Option<usize> {
+        self.source.current_span_len()
+    }
+    fn channels(&self) -> NonZeroU16 {
+        self.source.channels()
+    }
+    fn sample_rate(&self) -> NonZeroU32 {
+        self.source.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.source.total_duration()
+    }
+}
+impl Audio {
+    pub fn begin_crossfade(&mut self, prepared: Prepared) -> Result<()> {
+        let player = Player::connect_new(self.mixer()?);
+        player.set_volume(0.);
+        prepared.settings.set_tempo(self.speed);
+        for (i, gain) in self.dsp.gains().iter().enumerate() {
+            prepared.settings.set_gain(i, *gain);
+        }
+        player.append(prepared.source);
+        self.crossfade = Some((player, prepared.duration_ms, prepared.settings));
+        self.crossfade_mix = 0.;
+        Ok(())
+    }
+    pub fn set_crossfade(&mut self, mix: f32) {
+        self.crossfade_mix = mix.clamp(0., 1.);
+        self.set_volume(self.volume);
+    }
+    pub fn cancel_crossfade(&mut self) {
+        if let Some((player, _, _)) = self.crossfade.take() {
+            player.stop();
+        }
+        self.crossfade_mix = 0.;
+        self.set_volume(self.volume);
+    }
+    pub fn finish_crossfade(&mut self) -> Result<()> {
+        let (player, duration, settings) =
+            self.crossfade.take().context("No crossfade is active")?;
+        let elapsed = (player.get_pos().as_millis() as f64 * self.speed as f64) as u64;
+        if let Some(old) = self.player.replace(player) {
+            old.stop();
+        }
+        self.duration_ms = duration;
+        self.offset_ms = elapsed;
+        self.speed_origin = self
+            .player
+            .as_ref()
+            .map(|p| p.get_pos().as_millis() as u64)
+            .unwrap_or(0);
+        self.active_dsp = Some(settings);
+        self.crossfade_mix = 0.;
+        self.set_volume(self.volume);
+        Ok(())
+    }
+    pub fn append_next(
+        &self,
+        prepared: Prepared,
+        state: Arc<std::sync::atomic::AtomicU8>,
+    ) -> Result<(u64, Arc<crate::dsp::Settings>)> {
+        let player = self.player.as_ref().context("No active audio player")?;
+        prepared.settings.set_tempo(self.speed);
+        for (i, gain) in self.dsp.gains().iter().enumerate() {
+            prepared.settings.set_gain(i, *gain);
+        }
+        let info = (prepared.duration_ms, prepared.settings);
+        player.append(BoundarySource {
+            source: prepared.source,
+            state,
+        });
+        Ok(info)
+    }
+    pub fn promote_next(&mut self, duration: u64, settings: Arc<crate::dsp::Settings>) {
+        // The player's clock spans the entire queue. Convert its origin to the
+        // beginning of the new track while preserving the current speed.
+        let remaining = self.duration_ms.saturating_sub(self.offset_ms);
+        self.speed_origin = self
+            .speed_origin
+            .saturating_add((remaining as f64 / self.speed as f64) as u64);
+        self.offset_ms = 0;
+        self.duration_ms = duration;
+        self.active_dsp = Some(settings);
     }
 }
 

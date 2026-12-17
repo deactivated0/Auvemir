@@ -5,14 +5,18 @@ pub struct Schedule {
     pub casting: bool,
     pub sleep: Option<Instant>,
     pub scrobble: Option<Instant>,
+    pub feed: Option<Instant>,
+    pub fading: bool,
 }
 
 impl Schedule {
     pub fn delay(&self, now: Instant) -> Option<Duration> {
         [
+            self.fading.then_some(Duration::from_millis(20)),
             self.audio_ui.then_some(Duration::from_millis(250)),
             self.casting.then_some(Duration::from_secs(1)),
             self.sleep.map(|s| s.saturating_duration_since(now)),
+            self.feed.map(|s| s.saturating_duration_since(now)),
             self.scrobble.map(|s| {
                 s.saturating_duration_since(now)
                     .clamp(Duration::from_millis(250), Duration::from_secs(30))
@@ -35,6 +39,8 @@ mod tests {
             casting: false,
             sleep: None,
             scrobble: None,
+            feed: None,
+            fading: false,
         };
         assert_eq!(s.delay(now), None);
         s.sleep = Some(now + Duration::from_secs(3600));
@@ -50,6 +56,8 @@ mod tests {
             casting: true,
             sleep: None,
             scrobble: None,
+            feed: None,
+            fading: false,
         };
         assert_eq!(s.delay(now), Some(Duration::from_millis(250)));
         s.audio_ui = false;

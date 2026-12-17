@@ -1,0 +1,212 @@
+import { LineEdit, ScrollView, ListView, TextEdit, Palette, ComboBox } from "std-widgets.slint";
+
+export global Design {
+    in-out property <int> theme-index: 0;
+    in-out property <bool> reduced: false;
+    out property <bool> light: theme-index >= 4;
+    out property <color> canvas: theme-index == 0 ? #101317 : theme-index == 1 ? #071419 : theme-index == 2 ? #06110d : theme-index == 3 ? #100d17 : theme-index == 4 ? #ffffff : theme-index == 5 ? #f4f9ff : theme-index == 6 ? #fff7f7 : #f5fbf6;
+    out property <color> sidebar: theme-index == 0 ? #15191e : theme-index == 1 ? #0b1b22 : theme-index == 2 ? #0a1812 : theme-index == 3 ? #171321 : theme-index == 4 ? #f6f6f8 : theme-index == 5 ? #eef5fd : theme-index == 6 ? #fff0f1 : #edf7ef;
+    out property <color> surface: theme-index == 0 ? #1c2229 : theme-index == 1 ? #10232c : theme-index == 2 ? #102119 : theme-index == 3 ? #211b2d : #ffffff;
+    out property <color> raised: theme-index == 0 ? #1d1f23 : theme-index == 1 ? #18323d : theme-index == 2 ? #182e22 : theme-index == 3 ? #2b2339 : theme-index == 4 ? #f0f0f3 : theme-index == 5 ? #e6f0fb : theme-index == 6 ? #fce9ec : #e5f2e8;
+    out property <color> hover: theme-index == 0 ? #25282e : theme-index == 1 ? #1c3945 : theme-index == 2 ? #203a2b : theme-index == 3 ? #352b46 : theme-index == 4 ? #e8e8ee : theme-index == 5 ? #dceafe : theme-index == 6 ? #f8dde2 : #d9ecdf;
+    out property <color> border: theme-index == 0 ? #292b30 : theme-index == 1 ? #28444e : theme-index == 2 ? #2d4737 : theme-index == 3 ? #483b56 : theme-index == 4 ? #e5e5ea : theme-index == 5 ? #d0deed : theme-index == 6 ? #ead0d6 : #d2e5d8;
+    out property <color> text: theme-index == 0 ? #f5f5f7 : theme-index == 1 ? #ebf6f8 : theme-index == 2 ? #eff7ee : theme-index == 3 ? #f5f0fa : theme-index == 4 ? #1b1b1f : theme-index == 5 ? #172a3a : theme-index == 6 ? #35232a : #183429;
+    out property <color> muted: theme-index == 0 ? #a0a2a8 : theme-index == 1 ? #9db6bf : theme-index == 2 ? #a4baa8 : theme-index == 3 ? #b6afc0 : theme-index == 4 ? #5b5b63 : theme-index == 5 ? #526d86 : theme-index == 6 ? #775b63 : #557363;
+    out property <color> subtle: theme-index == 0 ? #787b83 : theme-index == 1 ? #7795a0 : theme-index == 2 ? #78927f : theme-index == 3 ? #9589a4 : theme-index == 4 ? #77777f : theme-index == 5 ? #6c85a0 : theme-index == 6 ? #937983 : #6e8976;
+    out property <color> accent: theme-index == 0 ? #63d4ac : theme-index == 1 ? #60d5e6 : theme-index == 2 ? #79dea4 : theme-index == 3 ? #c9a8f5 : theme-index == 4 ? #246b53 : theme-index == 5 ? #356fbe : theme-index == 6 ? #aa445e : #307356;
+    out property <color> accent-soft: theme-index == 0 ? #133327 : theme-index == 1 ? #15333a : theme-index == 2 ? #1a3927 : theme-index == 3 ? #352649 : theme-index == 4 ? #ddf1e7 : theme-index == 5 ? #dfebf9 : theme-index == 6 ? #f6e1e6 : #deefe3;
+    out property <color> on-accent: theme-index == 1 ? #06262a : theme-index == 2 ? #0a2a17 : theme-index == 3 ? #27113d : theme-index == 0 ? #09251a : #ffffff;
+}
+
+export component ThemeChip inherits Rectangle {
+    in property <string> title;
+    in property <color> tint;
+    in property <bool> selected: false;
+    callback triggered();
+    min-width: 0px; height: 44px; horizontal-stretch: 1;
+    border-radius: 11px; border-width: selected || focus.has-focus || Design.light ? 1px : 0px;
+    border-color: selected ? Design.accent : Design.muted;
+    background: selected ? Design.accent-soft : touch.pressed ? Design.raised : touch.has-hover ? Design.hover : Design.surface;
+    accessible-role: button; accessible-label: root.title; accessible-action-default => {root.triggered();}
+    Rectangle { x: 11px; y: (parent.height - self.height)/2; width: 10px; height: 10px; border-radius: 5px; background: root.tint; }
+    Text { x: 29px; y: 0px; width: parent.width - 38px; height: parent.height; text: root.title; color: Design.text; font-size: 12px; vertical-alignment: center; overflow: elide; }
+    focus := FocusScope { key-pressed(event) => {if(event.text == "\n" || event.text == " "){root.triggered();return accept;}return reject;} }
+    touch := TouchArea { clicked => {focus.focus();root.triggered();} }
+}
+export component ScreenHeading inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> mobile;
+    property <string> shown;
+    property <bool> entering: false;
+    height: root.mobile ? 96px : 90px;
+    init => {root.shown=root.subtitle;root.entering=!Design.reduced;}
+    changed subtitle => { if(Design.reduced){root.shown=root.subtitle;root.entering=false;}else{root.entering=true;} }
+    Timer { interval: 90ms; running: root.entering; triggered => {root.shown=root.subtitle;root.entering=false;} }
+    Text { x: 0px; y: 0px; width: parent.width; height: 42px; text: root.title; color: Design.text; font-size: root.mobile ? 28px : 32px; font-weight: 700; overflow: elide; }
+    Text { x: 0px; y: 49px + (root.entering && !Design.reduced ? 5px : 0px); width: parent.width; height: root.mobile ? 44px : 36px; text: root.shown; color: Design.muted; font-size: 13px; wrap: word-wrap; opacity: root.entering && !Design.reduced ? 0 : 1;
+        animate y { duration: Design.reduced ? 0ms : 270ms; easing: ease-out; }
+        animate opacity { duration: Design.reduced ? 0ms : 240ms; easing: ease-out; }
+    }
+}
+
+export component Slider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in-out property <float> value: 0;
+    in property <bool> enabled: true;
+    in property <bool> continuous: true;
+    callback changed();
+    in property <string> label: "Value";
+    accessible-label: root.label; accessible-enabled: root.enabled;
+    accessible-action-set-value(v) => {if(root.enabled && v.is-float()){root.value=max(root.minimum,min(root.maximum,v.to-float()));root.changed();}}
+    accessible-action-increment => {if(root.enabled){root.value=min(root.maximum,root.value+(root.maximum - root.minimum)/100);root.changed();}}
+    accessible-action-decrement => {if(root.enabled){root.value=max(root.minimum,root.value - (root.maximum - root.minimum)/100);root.changed();}}
+    accessible-role: slider; accessible-value: root.value; accessible-value-minimum: root.minimum; accessible-value-maximum: root.maximum; accessible-value-step: (root.maximum - root.minimum)/100;
+    height: 22px; min-width: 50px; preferred-width: 160px;
+    property <float> fraction: maximum > minimum ? max(0, min(1, (value - minimum) / (maximum - minimum))) : 0;
+    Rectangle { y: 9px; height: 3px; width: parent.width; border-radius: 2px; background: Design.border; }
+    Rectangle { x: 0px; y: 9px; height: 3px; width: parent.width * root.fraction; border-radius: 2px; background: root.enabled ? Design.accent : Design.muted;
+        animate width { duration: Design.reduced || touch.pressed ? 0ms : 180ms; easing: linear; } }
+    Rectangle { x: (parent.width - 10px) * root.fraction; y: 5px; width: 10px; height: 10px; border-radius: 5px; background: root.enabled ? Design.text : Design.subtle; border-width: focus.has-focus ? 1px : 0px; border-color: Design.muted; }
+    function move-value() { root.value = max(root.minimum, min(root.maximum, root.minimum + (touch.mouse-x / root.width) * (root.maximum - root.minimum))); if(root.continuous){root.changed();} }
+    focus := FocusScope { enabled: root.enabled; key-pressed(event) => { if(event.text == Key.RightArrow) {root.value=min(root.maximum,root.value+(root.maximum - root.minimum)/100);root.changed();return accept;} if(event.text == Key.LeftArrow) {root.value=max(root.minimum,root.value - (root.maximum - root.minimum)/100);root.changed();return accept;} return reject; } }
+    touch := TouchArea { enabled: root.enabled; pointer-event(event) => {if(event.button==PointerEventButton.left && event.kind==PointerEventKind.down){focus.focus();root.move-value();} if(event.button==PointerEventButton.left && event.kind==PointerEventKind.up && !root.continuous){root.move-value();root.changed();}} moved => {if(self.pressed){root.move-value();}} }
+}
+
+export struct TrackRow { id: string, title: string, artist: string, album: string, duration: string, favorite: bool, kind: string, downloaded: bool, artwork: image }
+export struct NamedRow { id: string, title: string, subtitle: string }
+export struct EqBand { name: string, gain: float }
+export struct LayerRow { id: string, name: string, volume: float }
+export struct LyricRow { index: int, text: string }
+
+export component LyricsView inherits Rectangle {
+    in property <string> text;
+    in property <[LyricRow]> rows;
+    in property <int> active: -1;
+    in property <bool> seekable: false;
+    callback jump(int);
+    background: Design.canvas;
+    if root.rows.length == 0: ScrollView {
+        Text { text: root.text == "" ? "Load lyrics, import an LRC file, or add your own." : root.text; color: Design.muted; wrap: word-wrap; font-size: 17px; }
+    }
+    if root.rows.length > 0: ListView {
+        for row in root.rows: Rectangle {
+            height: max(48px, line.preferred-height + 24px);
+            accessible-role: button; accessible-label: row.text;
+            background: focus.has-focus ? Design.raised : Design.canvas;
+            line := Text { x: 8px; y: 12px; width: parent.width - 16px; text: row.text; color: row.index == root.active ? Design.text : Design.muted; font-size: row.index == root.active ? 20px : 17px; font-weight: row.index == root.active ? 600 : 400; wrap: word-wrap; }
+            focus := FocusScope { enabled: root.seekable; key-pressed(event) => { if(event.text == "\n" || event.text == " "){root.jump(row.index);return accept;}return reject; } }
+            TouchArea { enabled: root.seekable; clicked => {focus.focus();root.jump(row.index);} }
+        }
+    }
+}
+
+export component Action inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    in property <bool> light: false;
+    in property <bool> enabled: true;
+    callback triggered();
+    forward-focus: focus;
+    accessible-role: button; accessible-label: text == "▶" ? "Play" : text == "Ⅱ" ? "Pause" : text == "♥" ? "Remove from favorites" : text == "♡" ? "Add to favorites" : text == "⚙" ? "Settings" : text == "+" ? "Add to queue" : text == "Next" ? "Play next" : text == "|‹" ? "Previous track" : text == "›|" ? "Next track" : text == "↑" ? "Move up" : text == "↓" ? "Move down" : text == "×" ? "Remove from queue" : text;
+    accessible-enabled: root.enabled; accessible-action-default => {if(root.enabled){root.triggered();}}
+    property <bool> icon-only: text == "▶" || text == "Ⅱ" || text == "♥" || text == "♡" || text == "⚙" || text == "|‹" || text == "›|" || text == "↑" || text == "↓" || text == "×" || text == "+";
+    property <image> icon-image: text == "▶" ? @image-url("icons/play.svg") : text == "Ⅱ" ? @image-url("icons/pause.svg") : text == "♥" ? @image-url("icons/heart.svg") : text == "♡" ? @image-url("icons/heart-outline.svg") : text == "⚙" ? @image-url("icons/settings.svg") : text == "|‹" ? @image-url("icons/previous.svg") : text == "›|" ? @image-url("icons/next.svg") : text == "↑" ? @image-url("icons/move-up.svg") : text == "↓" ? @image-url("icons/move-down.svg") : text == "×" ? @image-url("icons/close.svg") : @image-url("icons/plus.svg");
+    preferred-width: icon-only ? 44px : label.preferred-width + 32px;
+    min-width: 44px;
+    height: 42px; horizontal-stretch: 0; vertical-stretch: 0;
+    border-radius: icon-only ? 21px : 11px;
+    background: !root.enabled ? Design.sidebar : root.light ? Design.accent : root.selected ? Design.accent-soft : touch.pressed ? Design.raised : touch.has-hover ? Design.hover : Design.light ? Design.raised : Design.surface;
+    animate background { duration: Design.reduced ? 0ms : 120ms; easing: ease-out; }
+    border-color: focus.has-focus ? Design.muted : Design.border;
+    border-width: focus.has-focus || (Design.light && !root.light) ? 1px : 0px;
+    label := Text { x: 0px; y: 0px; width: parent.width; height: parent.height; visible: !root.icon-only; text: root.text; color: !root.enabled ? Design.subtle : root.light ? Design.on-accent : Design.text; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    if root.icon-only && root.text == "▶": Image {
+        colorize: root.light ? Design.on-accent : Design.text;
+        width: 20px; height: 20px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+        source: root.icon-image;
+    }
+    if root.icon-only && root.text != "▶": Image {
+        width: root.text == "▶" ? 31px : 20px; height: root.text == "▶" ? 31px : 20px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+        colorize: root.text == "▶" ? Design.on-accent : !root.enabled ? Design.subtle : root.light ? Design.on-accent : Design.text;
+        source: root.text == "▶" && !root.enabled ? @image-url("icons/play-disabled.svg") : root.icon-image;
+    }
+    focus := FocusScope { enabled: root.enabled; key-pressed(event) => { if (event.text == "\n" || event.text == " ") { root.triggered(); return accept; } return reject; } }
+    touch := TouchArea { enabled: root.enabled; clicked => { focus.focus(); root.triggered(); } }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    callback triggered();
+    accessible-role: button; accessible-label: text; accessible-action-default => {root.triggered();}
+    height: 42px; border-radius: 11px;
+    background: root.selected ? Design.accent-soft : focus.has-focus || touch.has-hover ? Design.hover : Design.sidebar;
+    animate background { duration: Design.reduced ? 0ms : 160ms; easing: ease-out; }
+    Image { x: 13px; y: 11px; width: 20px; height: 20px; source: root.icon; colorize: root.selected ? Design.accent : Design.muted; }
+    Text { x: 43px; y: 0px; width: parent.width - 55px; height: parent.height; text: root.text; overflow: elide; color: root.selected ? Design.accent : Design.muted; font-size: 13px; font-weight: root.selected ? 600 : 400; vertical-alignment: center; }
+    focus := FocusScope { key-pressed(event) => { if(event.text == "\n" || event.text == " ") {root.triggered();return accept;}return reject;} }
+    touch := TouchArea { clicked => {focus.focus();root.triggered();} }
+}
+
+export component MobileTab inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected: false;
+    callback triggered();
+    min-width: 0px; horizontal-stretch: 1;
+    background: focus.has-focus ? Design.surface : Design.canvas;
+    border-radius: 10px;
+    animate background { duration: Design.reduced ? 0ms : 120ms; easing: ease-out; }
+    accessible-role: button; accessible-label: text; accessible-action-default => {root.triggered();}
+    Image { source: root.icon; colorize: root.selected ? Design.accent : Design.muted; width: 20px; height: 20px; x: (parent.width - self.width)/2; y: 4px; }
+    Text { text: root.text; color: root.selected ? Design.accent : Design.muted; font-size: 10px; horizontal-alignment: center; y: 29px; }
+    focus := FocusScope { key-pressed(event) => {if(event.text == "\n" || event.text == " "){root.triggered();return accept;}return reject;} }
+    TouchArea { clicked => {focus.focus();root.triggered();} }
+}
+
+export component Cover inherits Rectangle {
+    in property <string> title;
+    in property <string> kind;
+    in property <image> artwork;
+    background: Design.raised; border-radius: 8px; border-width: 1px; border-color: Design.raised;
+    if root.kind == "radio" || root.kind == "audiobook" || root.kind == "podcast": Text { text: root.kind == "radio" ? "◉" : root.kind == "audiobook" ? "▤" : "◌"; color: Design.muted; font-size: 28px; vertical-alignment: center; horizontal-alignment: center; }
+    if root.kind != "radio" && root.kind != "audiobook" && root.kind != "podcast": Image { source: @image-url("icons/music.svg"); colorize: Design.muted; width: 28px; height: 28px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; }
+    if root.artwork.width > 0: Image { source: root.artwork; image-fit: cover; width: parent.width; height: parent.height; }
+}
+export component ArtworkTile inherits Rectangle {
+    in property <TrackRow> track;
+    callback triggered();
+    min-width: 0px; horizontal-stretch: 1; height: 154px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: focus.has-focus ? Design.accent : touch.has-hover ? Design.border : Design.sidebar;
+    animate border-color { duration: Design.reduced ? 0ms : 140ms; easing: ease-out; }
+    background: focus.has-focus || touch.has-hover ? Design.hover : Design.surface;
+    animate background { duration: Design.reduced ? 0ms : 160ms; easing: ease-out; }
+    Cover {
+        x: 8px; y: 8px; width: parent.width - 16px; height: 88px;
+        title: root.track.title; kind: root.track.kind; artwork: root.track.artwork;
+    }
+    Text { x: 10px; y: 103px; width: parent.width - 20px; height: 20px; text: root.track.title; color: Design.text; font-weight: 600; overflow: elide; }
+    Text { x: 10px; y: 126px; width: parent.width - 20px; height: 18px; text: root.track.artist; color: Design.muted; font-size: 12px; overflow: elide; }
+    accessible-role: button; accessible-label: root.track.title + " by " + root.track.artist;
+    accessible-action-default => { root.triggered(); }
+    focus := FocusScope { key-pressed(event) => {if(event.text == "\n" || event.text == " "){root.triggered();return accept;}return reject;} }
+    touch := TouchArea { clicked => {focus.focus();root.triggered();} }
+}
+export component QuickCard inherits Rectangle {
+    in property <string> symbol;
+    in property <string> text;
+    callback triggered();
+    height: 76px; min-width: 0px; horizontal-stretch: 1; border-radius: 9px; background: touch.has-hover ? Design.border : Design.surface;
+    accessible-role: button; accessible-label: text; accessible-action-default => {root.triggered();}
+    VerticalLayout { padding: 10px; spacing: 8px; Rectangle { height: 28px;
+        if root.symbol == "♥" || root.symbol == "♬": Image { source: root.symbol == "♥" ? @image-url("icons/heart.svg") : @image-url("icons/music-light.svg"); width: 24px; height: 24px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; }
+        if root.symbol != "♥" && root.symbol != "♬": Text { text: root.symbol; color: Design.text; font-size: 24px; horizontal-alignment: center; }
+    } Text { text: root.text; color: Design.muted; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; } }
+    touch := TouchArea { clicked => {root.triggered();} }
+    FocusScope { focus-on-click: false; key-pressed(event) => {if(event.text=="\n" || event.text==" "){root.triggered();return accept;}return reject;} }
+}

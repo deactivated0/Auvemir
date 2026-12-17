@@ -13,6 +13,7 @@ fn metadata_groups_and_literal_search_are_scoped_and_persistent() {
     let facets = Facets {
         genre: "Jazz".into(),
         composer: "A%_B".into(),
+        narrator: String::new(),
         year: Some(1997),
     };
     db.save_facets(&[

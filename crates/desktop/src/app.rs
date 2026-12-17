@@ -1,3 +1,10 @@
+#[path = "app_library.rs"]
+mod library;
+#[path = "app_podcasts.rs"]
+mod podcasts;
+#[path = "app_transitions.rs"]
+mod transitions;
+
 use crate::{
     audio::{self, Audio, Prepared},
     recorder::Recorder,
@@ -22,6 +29,8 @@ use std::{
 };
 slint::include_modules!();
 
+type PodcastRefresh = (String, std::result::Result<(String, Vec<Media>), String>);
+
 enum Command {
     Navigate(i32),
     Sort(i32),
@@ -30,11 +39,21 @@ enum Command {
     SelectServer(i32),
     ViewResult(u64, Box<Command>),
     ScanFinished(u64, std::result::Result<(), String>),
+    LibraryChanged,
+    LibraryPolicy(String, String),
+    WatchScanned(auvemir_core::library::Scanned),
+    WatchFinished(std::result::Result<(), String>),
+    LibraryAudited(auvemir_core::library::LibraryAudit),
+    PodcastsRefreshed(Vec<PodcastRefresh>),
+    AutomaticDownload(String, std::result::Result<PathBuf, String>),
+    AutomaticRemoved(Vec<String>),
     Play(String),
     Action(String),
     Import(String, i32),
     OpenFile(String),
     Search(String, i32),
+    PreviewSearch(String),
+    TestRadio(String),
     Subscribe(String, i32),
     SaveStation(Station),
     DeleteStation(String),
@@ -79,6 +98,7 @@ enum Command {
     Collections(Vec<(String, String, String)>),
     Feed(String, String, MediaKind, Vec<Media>),
     Prepared(u64, Media, u64, Prepared),
+    NextPrepared(u64, Media, std::result::Result<Prepared, String>),
     PrepareFailed(u64, String),
     RadioRetry(u64),
     RoomAction(String, String),
@@ -334,6 +354,8 @@ pub fn run() -> Result<()> {
     bind!(on_action,a=>Command::Action(a.to_string()));
     bind!(on_import_audio,path,page=>Command::Import(path.to_string(),page));
     bind!(on_remote_search,q,page=>Command::Search(q.to_string(),page));
+    bind!(on_preview_search,q=>Command::PreviewSearch(q.to_string()));
+    bind!(on_test_radio,url=>Command::TestRadio(url.to_string()));
     bind!(on_subscribe,url,page=>Command::Subscribe(url.to_string(),page));
     bind!(on_delete_station,id=>Command::DeleteStation(id.to_string()));
     bind!(on_edit_station,id=>Command::EditStation(id.to_string()));
@@ -351,6 +373,7 @@ pub fn run() -> Result<()> {
     bind!(on_open_collection,id=>Command::Collection(id.to_string()));
     bind!(on_open_playlist,id=>Command::OpenPlaylist(id.to_string()));
     bind!(on_bookmark,name=>Command::Bookmark(name.to_string()));
+    bind!(on_library_policy,action,path=>Command::LibraryPolicy(action.to_string(),path.to_string()));
     bind!(on_set_sleep,m=>Command::Sleep(m.to_string()));
     bind!(on_files_action,a,path=>Command::Files(a.to_string(),path.to_string()));
     bind!(on_configure_service,kind,name,url,user,secret=>Command::Configure(kind.to_string(),name.to_string(),url.to_string(),user.to_string(),secret.to_string()));
@@ -515,6 +538,33 @@ struct Worker {
     radio_retry_id: Option<String>,
     radio_retries: u8,
     scan_cancel: Arc<AtomicBool>,
+    library_roots: Vec<crate::library_watch::Root>,
+    library_exclusions: Vec<PathBuf>,
+    library_watcher: Option<crate::library_watch::Watcher>,
+    watch_busy: bool,
+    watch_pending: bool,
+    audit_target: Option<(String, String, bool)>,
+    library_path: String,
+    podcast_refresh: bool,
+    podcast_auto_download: bool,
+    podcast_refresh_busy: bool,
+    next_podcast_refresh: Instant,
+    automatic_queue: std::collections::VecDeque<Media>,
+    automatic_cancel: Option<tokio::sync::watch::Sender<bool>>,
+    automatic_busy: bool,
+    last_radio_title: Option<String>,
+    next_token: u64,
+    next_preparing: bool,
+    crossfade_seconds: u64,
+    next_ready: Option<(Media, Prepared)>,
+    fading_media: Option<Media>,
+    next_retry: Option<Instant>,
+    gapless: Option<(
+        Media,
+        Arc<std::sync::atomic::AtomicU8>,
+        u64,
+        Arc<crate::dsp::Settings>,
+    )>,
     sleep: Option<Instant>,
     recorder: Option<Recorder>,
     recording_generation: u64,
@@ -929,6 +979,22 @@ impl Worker {
             .and_then(theme_index)
             .unwrap_or(if legacy_light { 4 } else { 0 });
         let reduce_motion = db.setting("motion-reduced")?.as_deref() == Some("true");
+        let crossfade_seconds = db
+            .setting("crossfade-seconds")?
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+            .min(10);
+        let podcast_refresh = db.setting("podcast-refresh")?.as_deref() == Some("true");
+        let podcast_auto_download = db.setting("podcast-auto-download")?.as_deref() == Some("true");
+        let library_roots = crate::library_watch::load_roots(db.setting("library-roots")?);
+        let library_exclusions =
+            crate::library_watch::load_exclusions(db.setting("library-exclusions")?);
+        let watch_tx = tx.clone();
+        let library_watcher = crate::library_watch::Watcher::new(&library_roots, move || {
+            let _ = watch_tx.send(Command::LibraryChanged);
+        })
+        .map_err(|e| tracing::warn!(%e, "Library watcher unavailable"))
+        .ok();
         Ok(Self {
             base,
             db,
@@ -973,6 +1039,28 @@ impl Worker {
             radio_retry_id: None,
             radio_retries: 0,
             scan_cancel: Arc::new(AtomicBool::new(false)),
+            library_roots,
+            library_exclusions,
+            library_watcher,
+            watch_busy: false,
+            watch_pending: false,
+            audit_target: None,
+            library_path: String::new(),
+            podcast_refresh,
+            podcast_auto_download,
+            podcast_refresh_busy: false,
+            next_podcast_refresh: Instant::now() + Duration::from_secs(30),
+            automatic_queue: Default::default(),
+            automatic_cancel: None,
+            automatic_busy: false,
+            last_radio_title: None,
+            next_token: 0,
+            next_preparing: false,
+            crossfade_seconds,
+            next_ready: None,
+            fading_media: None,
+            next_retry: None,
+            gapless: None,
             sleep: None,
             recorder: None,
             recording_generation: 0,
@@ -1024,6 +1112,9 @@ impl Worker {
     fn run(mut self, rx: Receiver<Command>) -> Result<()> {
         self.refresh()?;
         self.render()?;
+        if !self.library_roots.is_empty() {
+            self.start_watch_scan()?;
+        }
         loop {
             let schedule = crate::wake::Schedule {
                 audio_ui: self.playing()
@@ -1031,6 +1122,9 @@ impl Worker {
                     || self.recorder.as_ref().is_some_and(|r| !r.paused),
                 casting: self.cast.is_some(),
                 sleep: self.sleep,
+                fading: self.fading_media.is_some(),
+                feed: (self.podcast_refresh && !self.podcast_refresh_busy)
+                    .then_some(self.next_podcast_refresh),
                 scrobble: (self.services.iter().any(|s| s.enabled) && !self.scrobble_busy)
                     .then_some(self.next_scrobble),
             };
@@ -1186,6 +1280,24 @@ impl Worker {
         });
     }
     fn handle(&mut self, cmd: Command) -> Result<()> {
+        self.promote_gapless()?;
+        if matches!(
+            &cmd,
+            Command::Play(_)
+                | Command::Action(_)
+                | Command::Seek(_)
+                | Command::SeekLyric(_, _)
+                | Command::Speed(_)
+                | Command::Eq(_, _)
+                | Command::OpenFile(_)
+                | Command::MediaControl(_)
+                | Command::Native(_, _, _)
+                | Command::BookTracks(_, _, _)
+                | Command::ConnectCast(_)
+                | Command::Prepared(_, _, _, _)
+        ) {
+            self.cancel_gapless();
+        }
         if matches!(
             &cmd,
             Command::Navigate(_)
@@ -1279,6 +1391,19 @@ impl Worker {
                     "appearance-light" => self.set_theme(if value { 4 } else { 0 })?,
                     "motion-reduced" => self.reduce_motion = value,
                     "replay-gain" => self.audio.dsp.replay_gain.store(value, Ordering::Relaxed),
+                    "podcast-refresh" => {
+                        self.podcast_refresh = value;
+                        self.next_podcast_refresh = Instant::now();
+                    }
+                    "podcast-auto-download" => {
+                        self.podcast_auto_download = value;
+                        if !value {
+                            self.automatic_queue.clear();
+                            if let Some(cancel) = &self.automatic_cancel {
+                                let _ = cancel.send(true);
+                            }
+                        }
+                    }
                     _ => bail!("Unknown appearance preference"),
                 }
                 self.db.set(&key, &value.to_string())?;
@@ -1292,6 +1417,103 @@ impl Worker {
                     .clone();
                 self.action(&format!("server:{id}"))?;
             }
+            Command::LibraryPolicy(action, path) => {
+                self.library_path = path;
+                self.action(&action)?;
+            }
+            Command::LibraryChanged => {
+                self.watch_pending = true;
+                if !self.scanning && !self.watch_busy {
+                    self.start_watch_scan()?;
+                }
+            }
+            Command::WatchScanned(scan) => {
+                self.db.save_scan(&scan)?;
+                self.rooms.missing = None;
+                self.refresh()?;
+            }
+            Command::WatchFinished(result) => {
+                self.watch_busy = false;
+                if let Err(error) = result {
+                    self.status = format!("Library monitoring: {error}");
+                }
+                if self.watch_pending && !self.scanning {
+                    self.start_watch_scan()?;
+                }
+            }
+            Command::PodcastsRefreshed(feeds) => {
+                self.podcast_refresh_busy = false;
+                let mut added = Vec::new();
+                for (url, result) in feeds {
+                    match result {
+                        Ok((title, items)) => {
+                            if self.podcast_auto_download {
+                                for item in &items {
+                                    if self.db.get(&item.id)?.is_none() && added.len() < 10 {
+                                        added.push(item.clone());
+                                    }
+                                }
+                            }
+                            self.db.upsert(&items)?;
+                            self.db.subscription(&url, &title, MediaKind::Podcast)?;
+                        }
+                        Err(error) => tracing::warn!(%url, %error, "Podcast refresh failed"),
+                    }
+                }
+                self.automatic_queue.extend(added);
+                self.start_automatic_download()?;
+            }
+            Command::AutomaticDownload(id, result) => {
+                self.automatic_busy = false;
+                self.automatic_cancel = None;
+                match result {
+                    Ok(path) => {
+                        self.db.attach_automatic_download(
+                            &id,
+                            path.to_str().context("Invalid download path")?,
+                        )?;
+                        self.status = "Podcast episode downloaded automatically.".into();
+                    }
+                    Err(error) => tracing::warn!(%error, "Automatic download failed"),
+                }
+                self.start_automatic_download()?;
+            }
+            Command::AutomaticRemoved(ids) => {
+                for id in &ids {
+                    self.db.forget_automatic_download(id)?;
+                }
+                self.status = format!("Removed {} completed automatic downloads.", ids.len());
+                self.refresh()?;
+            }
+            Command::LibraryAudited(audit) => {
+                self.page = 9;
+                self.view.clear();
+                self.view_dirty = true;
+                self.audit_target = None;
+                self.collections.clear();
+                for (id, path) in &audit.missing {
+                    self.collections.push((
+                        format!("audit-missing:{id}"),
+                        "Missing file".into(),
+                        path.clone(),
+                    ));
+                }
+                for (index, group) in audit.duplicates.iter().enumerate() {
+                    for (id, path) in group {
+                        self.collections.push((
+                            format!("audit-duplicate:{id}"),
+                            format!("Duplicate group {}", index + 1),
+                            path.clone(),
+                        ));
+                    }
+                }
+                self.status = format!(
+                    "{} missing, {} duplicate groups, {} unreadable. Select an entry to review.",
+                    audit.missing.len(),
+                    audit.duplicates.len(),
+                    audit.unreadable
+                );
+            }
             Command::ScanFinished(generation, result) => {
                 if generation != self.scan_generation {
                     return Ok(());
@@ -1304,6 +1526,9 @@ impl Worker {
                     ),
                     Err(error) => format!("Import stopped: {error}. Completed batches were saved."),
                 };
+                if self.watch_pending && !self.watch_busy {
+                    self.start_watch_scan()?;
+                }
             }
 
             Command::AmbientPreset(action, name) => {
@@ -1504,6 +1729,36 @@ impl Worker {
                 }
                 self.begin_play(None)?;
             }
+            Command::NextPrepared(token, media, result) => {
+                if token != self.next_token {
+                    return Ok(());
+                }
+                self.next_preparing = false;
+                if self.next_local_music().as_ref().map(|m| &m.id) != Some(&media.id)
+                    || !self.playing()
+                {
+                    return Ok(());
+                }
+                match result {
+                    Ok(prepared) => {
+                        if self.crossfade_seconds > 0
+                            && prepared.duration_ms > self.crossfade_seconds * 1000
+                            && self.audio.duration_ms > self.crossfade_seconds * 1000
+                        {
+                            self.next_ready = Some((media, prepared));
+                            return Ok(());
+                        }
+                        let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
+                        let (duration, settings) =
+                            self.audio.append_next(prepared, state.clone())?;
+                        self.gapless = Some((media, state, duration, settings));
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "Next track could not be preloaded");
+                        self.next_retry = Some(Instant::now() + Duration::from_secs(30));
+                    }
+                }
+            }
             Command::Prepared(g, m, offset, p) => {
                 if g == self.generation {
                     self.listen_tick();
@@ -1588,6 +1843,7 @@ impl Worker {
                     std::collections::HashMap::new()
                 };
                 let path = PathBuf::from(path);
+                let exclusions = self.library_exclusions.clone();
                 self.page = page;
                 self.offset = 0;
                 self.query.clear();
@@ -1599,12 +1855,13 @@ impl Worker {
                 let artwork = self.base.join("artwork");
                 self.job(async move {
                     let result = tokio::task::spawn_blocking(move || {
-                        auvemir_core::library::scan_batched(
+                        auvemir_core::library::scan_batched_excluding(
                             &path,
                             kind,
                             &known,
                             cancel,
                             Some(&artwork),
+                            &exclusions,
                             |batch| {
                                 tx.send(Command::Scanned(scan_generation, batch))
                                     .map_err(|_| anyhow::anyhow!("Library worker stopped"))
@@ -1647,7 +1904,29 @@ impl Worker {
                 );
                 self.refresh()?;
             }
+            Command::TestRadio(url) => {
+                self.status = "Testing stream response…".into();
+                self.job(async move {
+                    let message = auvemir_core::radio::test_stream(&url)
+                        .await
+                        .unwrap_or_else(|e| format!("Stream test failed: {e}"));
+                    Ok(Command::Notice(message))
+                });
+            }
+            Command::PreviewSearch(query) => {
+                self.query = query;
+                self.page = 9;
+                self.offset = 0;
+                self.collections.clear();
+                self.facet_filter = None;
+                self.facet_browse = None;
+                self.recommendations_view = false;
+                self.refresh()?;
+            }
             Command::Search(query, page) => {
+                if page == 9 {
+                    self.db.remember_search(&query)?;
+                }
                 self.query = query.clone();
                 self.recommendations_view = false;
                 self.facet_filter = None;
@@ -1887,7 +2166,60 @@ impl Worker {
                 self.refresh()?;
             }
             Command::Collection(id) => {
-                if id.starts_with("webdav-dir:") {
+                if let Some(index) = id.strip_prefix("search-history:") {
+                    let query = self
+                        .db
+                        .search_history()?
+                        .get(index.parse::<usize>()?)
+                        .cloned()
+                        .context("Search is no longer available")?;
+                    let display = query.clone();
+                    self.ui
+                        .upgrade_in_event_loop(move |u| u.set_search_query(display.into()))?;
+                    self.handle(Command::Search(query, 9))?;
+                } else if let Some((media_id, duplicate)) = id
+                    .strip_prefix("audit-missing:")
+                    .map(|v| (v, false))
+                    .or_else(|| id.strip_prefix("audit-duplicate:").map(|v| (v, true)))
+                {
+                    let media = self
+                        .db
+                        .get(media_id)?
+                        .context("Library entry no longer exists")?;
+                    self.audit_target =
+                        Some((media_id.to_owned(), media.location.clone(), duplicate));
+                    self.collections.insert(
+                        0,
+                        (
+                            format!("audit-confirm:{media_id}"),
+                            "Confirm removal from library".into(),
+                            if duplicate {
+                                format!(
+                                    "Exclude and forget {}. The file stays on disk.",
+                                    media.location
+                                )
+                            } else {
+                                format!("Forget {}. The file stays on disk.", media.location)
+                            },
+                        ),
+                    );
+                    self.status = "Select Confirm removal to continue.".into();
+                } else if let Some(media_id) = id.strip_prefix("audit-confirm:") {
+                    let (target, path, duplicate) =
+                        self.audit_target.take().context("Review an entry first")?;
+                    anyhow::ensure!(target == media_id, "The selected entry changed");
+                    if duplicate && !self.library_exclusions.contains(&PathBuf::from(&path)) {
+                        self.library_exclusions.push(PathBuf::from(&path));
+                        self.db.set(
+                            "library-exclusions",
+                            &serde_json::to_string(&self.library_exclusions)?,
+                        )?;
+                    }
+                    self.db.forget_local_file(media_id)?;
+                    self.collections
+                        .retain(|(key, _, _)| !key.ends_with(media_id));
+                    self.status = "Removed from library. The audio file was not deleted.".into();
+                } else if id.starts_with("webdav-dir:") {
                     let (server_id, path) = parse_webdav_directory_id(&id)?;
                     self.search_server_page(0, Some(server_id), Some(path))?;
                 } else if let Some(index) = id.strip_prefix("metadata:") {
@@ -3192,7 +3524,8 @@ impl Worker {
                 self.refresh()?;
                 self.status = "Search filter updated.".into();
             }
-            "browse-genres" | "browse-composers" | "browse-years" | "browse-decades" => {
+            "browse-genres" | "browse-composers" | "browse-narrators" | "browse-years"
+            | "browse-decades" => {
                 let kind = if self.page == 3 {
                     MediaKind::Audiobook
                 } else {
@@ -3201,6 +3534,7 @@ impl Worker {
                 let field = match a {
                     "browse-genres" => "genre",
                     "browse-composers" => "composer",
+                    "browse-narrators" => "narrator",
                     "browse-decades" => "decade",
                     _ => "year",
                 };
@@ -3242,10 +3576,15 @@ impl Worker {
                 self.view_dirty = true;
                 self.status = "Choose a collection.".into();
             }
-            "analytics" => {
+            "analytics" | "analytics-album" | "analytics-genre" => {
+                let field = match a {
+                    "analytics-album" => "album",
+                    "analytics-genre" => "genre",
+                    _ => "artist",
+                };
                 self.collections = self
                     .db
-                    .analytics()?
+                    .analytics_by(field)?
                     .into_iter()
                     .map(|(artist, plays, ms)| {
                         (
@@ -3257,10 +3596,7 @@ impl Worker {
                     .collect();
                 self.view.clear();
                 self.view_dirty = true;
-                self.status = format!(
-                    "{} scrobbles waiting to sync.",
-                    self.db.pending_scrobbles()?
-                );
+                self.status = format!("Listening statistics by {field}.");
             }
             "eq-reset" => {
                 for i in 0..10 {
@@ -3754,6 +4090,152 @@ impl Worker {
                     self.status = "Ambient mix resumed.".into();
                 }
             }
+            "search-history" => {
+                self.page = 9;
+                self.view.clear();
+                self.view_dirty = true;
+                self.collections = self
+                    .db
+                    .search_history()?
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, query)| {
+                        (format!("search-history:{i}"), query, "Recent search".into())
+                    })
+                    .collect();
+                self.status = "Choose a recent search.".into();
+            }
+            "search-history-clear" => {
+                self.db.clear_search_history()?;
+                self.collections.clear();
+                self.status = "Search history cleared.".into();
+            }
+            "library-audit" => {
+                let files = self.db.local_files()?;
+                self.status = "Checking local files and comparing duplicate candidates…".into();
+                self.job(async move {
+                    let audit = tokio::task::spawn_blocking(move || {
+                        auvemir_core::library::audit_local_files(files, &AtomicBool::new(false))
+                    })
+                    .await?;
+                    Ok(Command::LibraryAudited(audit))
+                });
+            }
+            "watch-music" | "watch-books" | "watch-remove" | "exclude-add" | "exclude-remove" => {
+                let path = crate::library_watch::absolute_path(&self.library_path)?;
+                match a {
+                    "watch-music" | "watch-books" => {
+                        anyhow::ensure!(path.is_dir(), "Choose an existing folder");
+                        let kind = if a == "watch-music" {
+                            MediaKind::LocalMusic
+                        } else {
+                            MediaKind::Audiobook
+                        };
+                        self.library_roots.retain(|r| r.path != path);
+                        self.library_roots
+                            .push(crate::library_watch::Root { path, kind });
+                    }
+                    "watch-remove" => self.library_roots.retain(|r| r.path != path),
+                    "exclude-add" => {
+                        if !self.library_exclusions.contains(&path) {
+                            self.library_exclusions.push(path);
+                        }
+                    }
+                    "exclude-remove" => self.library_exclusions.retain(|p| p != &path),
+                    _ => unreachable!(),
+                }
+                self.db.set(
+                    "library-roots",
+                    &crate::library_watch::save_roots(&self.library_roots)?,
+                )?;
+                self.db.set(
+                    "library-exclusions",
+                    &serde_json::to_string(&self.library_exclusions)?,
+                )?;
+                self.restart_library_watcher()?;
+                self.watch_pending = true;
+                if !self.scanning && !self.watch_busy {
+                    self.start_watch_scan()?;
+                }
+                self.status = format!(
+                    "{} watched folders, {} exclusions.",
+                    self.library_roots.len(),
+                    self.library_exclusions.len()
+                );
+            }
+            "library-folders" => {
+                self.page = 9;
+                self.view.clear();
+                self.view_dirty = true;
+                self.collections = self
+                    .library_roots
+                    .iter()
+                    .map(|r| {
+                        (
+                            String::new(),
+                            r.path.display().to_string(),
+                            format!("Watched · {}", r.kind.as_str()),
+                        )
+                    })
+                    .chain(
+                        self.library_exclusions
+                            .iter()
+                            .map(|p| (String::new(), p.display().to_string(), "Excluded".into())),
+                    )
+                    .collect();
+                self.status = "Watched folders and exclusions.".into();
+            }
+            "crossfade-cycle" => {
+                self.crossfade_seconds = match self.crossfade_seconds {
+                    0 => 3,
+                    3 => 6,
+                    6 => 10,
+                    _ => 0,
+                };
+                self.db
+                    .set("crossfade-seconds", &self.crossfade_seconds.to_string())?;
+                self.status = format!("Crossfade: {} seconds.", self.crossfade_seconds);
+            }
+            "book-complete" | "book-uncomplete" => {
+                let media = self
+                    .current
+                    .as_ref()
+                    .filter(|m| m.kind.long_form())
+                    .context("Play a book or podcast first")?;
+                self.db.set_completed(&media.id, a == "book-complete")?;
+                self.status = if a == "book-complete" {
+                    "Marked as finished."
+                } else {
+                    "Marked as unfinished."
+                }
+                .into();
+            }
+            "podcast-clean-downloads" => {
+                let playing = self.current.as_ref().map(|m| m.id.clone());
+                let entries = self
+                    .db
+                    .automatic_downloads()?
+                    .into_iter()
+                    .filter(|(id, _, _, completed)| *completed && Some(id) != playing.as_ref())
+                    .collect::<Vec<_>>();
+                let dir = self.base.join("downloads");
+                self.job(async move {
+                    let mut removed = Vec::new();
+                    for (id, path, _, _) in entries {
+                        if auvemir_core::downloads::remove_automatic_download(
+                            &dir,
+                            Path::new(&path),
+                            &id,
+                        )
+                        .await
+                        .is_ok()
+                        {
+                            removed.push(id);
+                        }
+                    }
+                    Ok(Command::AutomaticRemoved(removed))
+                });
+            }
             "refresh-feeds" => {
                 let p = self.providers()?;
                 for (url, _, kind) in self.db.subscriptions()? {
@@ -3830,9 +4312,11 @@ impl Worker {
         });
         let offset = if let Some(offset) = explicit_offset {
             offset
-        } else if m.kind.long_form() && !m.is_remote() {
+        } else if m.kind.long_form() {
             let (saved, age) = self.db.progress_with_age(&m.id)?;
-            if m.duration_ms > 0 && saved.saturating_add(1000) >= m.duration_ms {
+            if self.db.is_completed(&m.id)?
+                || (m.duration_ms > 0 && saved.saturating_add(1000) >= m.duration_ms)
+            {
                 0
             } else {
                 smart_resume(saved, age)
@@ -3910,7 +4394,7 @@ impl Worker {
                     let resolved = server.resolve(&secret, &m).await?;
                     let mut source = m.clone();
                     source.location = resolved.location;
-                    audio::prepare_config(source, 0, false, Some(resolved.client), dsp)
+                    audio::prepare_config(source, offset, false, Some(resolved.client), dsp)
                         .await
                         .map_err(|_| {
                             anyhow::anyhow!("Could not decode the server's audio stream")
@@ -4049,6 +4533,14 @@ impl Worker {
         Ok(())
     }
     fn tick(&mut self) -> Result<()> {
+        self.promote_gapless()?;
+        let title = self.audio.radio_title();
+        if title != self.last_radio_title {
+            self.last_radio_title = title;
+            self.render_player()?;
+        }
+        self.update_crossfade()?;
+        self.preload_gapless();
         self.listen_tick();
         if self
             .recorder
@@ -4140,6 +4632,12 @@ impl Worker {
                 });
             }
         }
+        if self.podcast_refresh
+            && !self.podcast_refresh_busy
+            && Instant::now() >= self.next_podcast_refresh
+        {
+            self.refresh_podcasts_in_background()?;
+        }
         if let Some(deadline) = self.sleep {
             let remaining = deadline
                 .saturating_duration_since(Instant::now())
@@ -4170,6 +4668,13 @@ impl Worker {
             .unwrap_or_else(|| self.audio.ended())
         {
             self.persist()?;
+            if let Some(media) = &self.current
+                && media.kind.long_form()
+                && media.duration_ms > 0
+                && self.position().saturating_add(2000) >= media.duration_ms
+            {
+                self.db.set_completed(&media.id, true)?;
+            }
             self.cast_status.finished = false;
             self.listen = None;
             if self.schedule_radio_retry() {
@@ -4472,6 +4977,9 @@ impl Worker {
         let reduced_motion = self.reduce_motion || crate::motion::system_reduced();
         let force_reduce = self.reduce_motion;
         let replay_gain = self.audio.dsp.replay_gain.load(Ordering::Relaxed);
+        let crossfade_seconds = self.crossfade_seconds as i32;
+        let podcast_refresh = self.podcast_refresh;
+        let podcast_auto_download = self.podcast_auto_download;
         let loading = self.loading;
         let scanning = self.scanning;
         let home_recent = self.home_recent;
@@ -4520,6 +5028,9 @@ impl Worker {
             u.set_reduced_motion(reduced_motion);
             u.set_force_reduced_motion(force_reduce);
             u.set_replay_gain(replay_gain);
+            u.set_crossfade_seconds(crossfade_seconds);
+            u.set_podcast_refresh(podcast_refresh);
+            u.set_podcast_auto_download(podcast_auto_download);
             u.set_sort_index(sort);
             u.set_loading(loading);
             u.set_scanning(scanning);
@@ -4613,7 +5124,11 @@ impl Worker {
             .map(|m| {
                 (
                     m.title.clone(),
-                    m.artist.clone(),
+                    if m.kind == MediaKind::Radio {
+                        self.audio.radio_title().unwrap_or_else(|| m.artist.clone())
+                    } else {
+                        m.artist.clone()
+                    },
                     m.favorite,
                     if self.cast.is_some() {
                         m.kind != MediaKind::Radio && m.duration_ms > 0
