@@ -117,7 +117,8 @@ enum Command {
     ConfigureSync(String, String, String, String),
     SyncFinished(std::result::Result<auvemir_core::sync::Snapshot, String>),
     CastDevices(Vec<auvemir_core::cast::Device>),
-    ConnectCast(String),
+    ConnectCast(String, String),
+    ProbeCast(String),
     ConfigureDiscord(String),
     TagDraft(Media, auvemir_core::library::Tags),
     SaveTags(String, auvemir_core::library::Tags),
@@ -407,7 +408,8 @@ pub fn run() -> Result<()> {
     bind!(on_import_reference,provider,url=>Command::ImportReference(provider.to_string(),url.to_string()));
     bind!(on_configure_discord,id=>Command::ConfigureDiscord(id.to_string()));
     bind!(on_save_tags,id,title,artist,album,genre,composer=>Command::SaveTags(id.to_string(),auvemir_core::library::Tags{title:title.to_string(),artist:artist.to_string(),album:album.to_string(),genre:genre.to_string(),composer:composer.to_string()}));
-    bind!(on_connect_cast,address=>Command::ConnectCast(address.to_string()));
+    bind!(on_connect_cast,address,fingerprint=>Command::ConnectCast(address.to_string(),fingerprint.to_string()));
+    bind!(on_probe_cast,address=>Command::ProbeCast(address.to_string()));
     bind!(on_configure_sync,url,user,password,pass=>Command::ConfigureSync(url.to_string(),user.to_string(),password.to_string(),pass.to_string()));
     #[cfg(not(target_os = "android"))]
     let worker_tx = sender.clone();
@@ -1326,7 +1328,7 @@ impl Worker {
                 | Command::MediaControl(_)
                 | Command::Native(_, _, _)
                 | Command::BookTracks(_, _, _)
-                | Command::ConnectCast(_)
+                | Command::ConnectCast(_, _)
                 | Command::Prepared(_, _, _, _)
         ) {
             self.cancel_gapless();
@@ -1351,7 +1353,7 @@ impl Worker {
                 | Command::BookTracks(_, _, _)
                 | Command::Seek(_)
                 | Command::Speed(_)
-                | Command::ConnectCast(_) => true,
+                | Command::ConnectCast(_, _) => true,
                 Command::Collection(id) if id.starts_with("chapter:") => true,
                 Command::MediaControl(e) => !matches!(
                     e,
@@ -1393,7 +1395,7 @@ impl Worker {
             }
         }
         if self.rooms.hosting()
-            && (matches!(&cmd, Command::ConnectCast(_))
+            && (matches!(&cmd, Command::ConnectCast(_, _))
                 || matches!(&cmd,Command::Action(a) | Command::Native(a,_,_) if a == "record"))
         {
             self.leave_room();
@@ -2344,7 +2346,7 @@ impl Worker {
                     ))?;
                     self.page = 2;
                 } else if let Some(address) = id.strip_prefix("cast:") {
-                    self.handle(Command::ConnectCast(address.into()))?;
+                    self.handle(Command::ProbeCast(address.into()))?;
                 } else if let Some(output) = id.strip_prefix("output:") {
                     let output = url::form_urlencoded::parse(format!("v={output}").as_bytes())
                         .next()
@@ -3068,13 +3070,31 @@ impl Worker {
                     "Choose a Cast receiver on your network.".into()
                 };
             }
-            Command::ConnectCast(address) => {
+            Command::ProbeCast(address) => {
                 let address = address
                     .trim()
                     .parse::<std::net::IpAddr>()
                     .map(|ip| std::net::SocketAddr::new(ip, 8009))
                     .or_else(|_| address.trim().parse::<std::net::SocketAddr>())
                     .context("Enter a receiver IP address, optionally with a port")?;
+                self.status = "Reading the unverified receiver certificate…".into();
+                self.job(async move {
+                    let fingerprint = auvemir_core::cast::certificate_fingerprint(address).await?;
+                    Ok(Command::Notice(format!("Unverified SHA-256 for {address}: {fingerprint}. Verify independently before connecting.")))
+                });
+            }
+            Command::ConnectCast(address, fingerprint) => {
+                auvemir_core::cast::parse_fingerprint(&fingerprint)?;
+                let address = address
+                    .trim()
+                    .parse::<std::net::IpAddr>()
+                    .map(|ip| std::net::SocketAddr::new(ip, 8009))
+                    .or_else(|_| address.trim().parse::<std::net::SocketAddr>())
+                    .context("Enter a receiver IP address, optionally with a port")?;
+                anyhow::ensure!(
+                    auvemir_core::cast::local(address.ip()),
+                    "Choose a Cast receiver on your private network"
+                );
                 self.persist()?;
                 let offset = self.position();
                 self.audio.stop();
@@ -3096,6 +3116,7 @@ impl Worker {
                 self.cast = Some(crate::casting::Handle::start(
                     &self.runtime,
                     device,
+                    fingerprint,
                     move |event| {
                         let _ = tx.try_send(Command::CastEvent(id, event));
                     },

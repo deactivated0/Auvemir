@@ -9,6 +9,7 @@
 - Index narrator names and lyrics, add bounded fuzzy search, search history and local year, genre, duration and download filters.
 - Add album and genre listening statistics and long-form completion markers.
 - Display ICY radio metadata and support unencrypted HLS through optional FFmpeg.
+- Require an independently verified TLS certificate fingerprint for Cast connections.
 - Refresh the library artwork grid and split shared Slint components.
 - Add opt-in browser offline storage.
 

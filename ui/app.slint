@@ -55,6 +55,7 @@ export component MainWindow inherits Window {
     in property <bool> playing: false;
     in property <bool> casting: false;
     in-out property <string> cast-address;
+    in-out property <string> cast-fingerprint;
     in-out property <string> room-address;
     in-out property <string> room-link;
     in property <string> room-invitation;
@@ -157,7 +158,8 @@ export component MainWindow inherits Window {
     callback set-sleep(string);
     callback files-action(string, string);
     callback configure-service(string,string,string,string,string);
-    callback connect-cast(string);
+    callback connect-cast(string, string);
+    callback probe-cast(string);
     callback configure-discord(string);
     callback configure-api(string,string);
     callback import-reference(string,string);
@@ -536,7 +538,10 @@ export component MainWindow inherits Window {
                         HorizontalLayout { Action { text: "Find receivers"; triggered => {root.action("cast-discover");} } Action { text: "Disconnect"; triggered => {root.action("cast-disconnect");} } Rectangle {} }
                         if root.native-airplay: Action { text: "AirPlay"; triggered => {root.action("airplay");} }
                         LineEdit { text <=> root.cast-address; placeholder-text: "Receiver IP address"; height: 36px; }
-                        Action { text: "Connect receiver"; triggered => {root.connect-cast(root.cast-address);} }
+                        Action { text: "Read unverified fingerprint"; triggered => {root.probe-cast(root.cast-address);} }
+                        Text { text: "Enter the receiver's independently verified SHA-256 certificate fingerprint. The observed fingerprint alone does not establish identity."; color: Design.muted; wrap: word-wrap; }
+                        LineEdit { text <=> root.cast-fingerprint; placeholder-text: "SHA-256 certificate fingerprint"; height: 36px; }
+                        Action { text: "Connect receiver"; triggered => {root.connect-cast(root.cast-address,root.cast-fingerprint);} }
                         }
                         if root.settings-section == 1: VerticalLayout {
                             spacing: 20px;
