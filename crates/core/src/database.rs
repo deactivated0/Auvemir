@@ -20,7 +20,7 @@ impl SearchFilters {
             || self.downloaded
     }
 }
-const SEARCH_FILTER: &str = " AND (?4 IS NULL OR m.duration_ms>=?4)
+const SEARCH_FILTER: &str = " AND m.kind<>'trashed_recording' AND (?4 IS NULL OR m.duration_ms>=?4)
  AND (?5 IS NULL OR m.duration_ms<=?5)
  AND (?6 IS NULL OR EXISTS(SELECT 1 FROM media_facets f WHERE f.media_id=m.id AND f.year=?6))
  AND (?7 IS NULL OR EXISTS(SELECT 1 FROM media_facets f WHERE f.media_id=m.id AND f.genre=?7 COLLATE NOCASE))
@@ -30,6 +30,12 @@ pub struct Store {
     pub(crate) conn: Connection,
 }
 const MIGRATION: &str = include_str!("schema.sql");
+
+pub enum PlaylistEdit {
+    Move { from: usize, to: usize },
+    Remove(usize),
+    Append(String),
+}
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -355,7 +361,7 @@ impl Store {
                 .replace('_', "\\_")
         );
         let sql = format!(
-            "SELECT id,kind,title,artist,album,location,duration_ms,artwork,favorite,provider,group_id,track_number FROM media WHERE (?1 IS NULL OR kind=?1) AND (?2=0 OR favorite=1) AND (title LIKE ?3 ESCAPE '\\' OR artist LIKE ?3 ESCAPE '\\' OR album LIKE ?3 ESCAPE '\\' OR EXISTS (SELECT 1 FROM media_facets f WHERE f.media_id=media.id AND (f.genre LIKE ?3 ESCAPE '\\' OR f.composer LIKE ?3 ESCAPE '\\' OR CAST(f.year AS TEXT) LIKE ?3 ESCAPE '\\'))) ORDER BY {} LIMIT 100 OFFSET ?4",
+            "SELECT id,kind,title,artist,album,location,duration_ms,artwork,favorite,provider,group_id,track_number FROM media WHERE kind<>'trashed_recording' AND (?1 IS NULL OR kind=?1) AND (?2=0 OR favorite=1) AND (title LIKE ?3 ESCAPE '\\' OR artist LIKE ?3 ESCAPE '\\' OR album LIKE ?3 ESCAPE '\\' OR EXISTS (SELECT 1 FROM media_facets f WHERE f.media_id=media.id AND (f.genre LIKE ?3 ESCAPE '\\' OR f.composer LIKE ?3 ESCAPE '\\' OR CAST(f.year AS TEXT) LIKE ?3 ESCAPE '\\'))) ORDER BY {} LIMIT 100 OFFSET ?4",
             sort.order_by()
         );
         let mut q = self.conn.prepare_cached(&sql)?;
@@ -371,12 +377,14 @@ impl Store {
         .collect::<rusqlite::Result<Vec<_>>>()?)
     }
     pub fn get(&self, id: &str) -> Result<Option<Media>> {
-        Ok(self.conn.prepare_cached("SELECT id,kind,title,artist,album,location,duration_ms,artwork,favorite,provider,group_id,track_number FROM media WHERE id=?1")?.query_row([id], decode_media).optional()?)
+        Ok(self.conn.prepare_cached("SELECT id,kind,title,artist,album,location,duration_ms,artwork,favorite,provider,group_id,track_number FROM media WHERE id=?1 AND kind<>'trashed_recording'")?.query_row([id], decode_media).optional()?)
     }
     pub fn count(&self) -> Result<u64> {
-        Ok(self
-            .conn
-            .query_row("SELECT count(*) FROM media", [], |r| r.get::<_, i64>(0))? as u64)
+        Ok(self.conn.query_row(
+            "SELECT count(*) FROM media WHERE kind<>'trashed_recording'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as u64)
     }
     pub fn favorite(&self, id: &str) -> Result<()> {
         self.conn
@@ -426,7 +434,7 @@ impl Store {
         Ok(())
     }
     pub fn recent(&self) -> Result<Vec<Media>> {
-        let mut q=self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN (SELECT media_id,MAX(played_at) t FROM history GROUP BY media_id) h ON h.media_id=m.id ORDER BY h.t DESC LIMIT 100")?;
+        let mut q=self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN (SELECT media_id,MAX(played_at) t FROM history GROUP BY media_id) h ON h.media_id=m.id WHERE m.kind<>'trashed_recording' ORDER BY h.t DESC LIMIT 100")?;
         Ok(q.query_map([], decode_media)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -507,9 +515,58 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
     pub fn playlist_items(&self, id: i64) -> Result<Vec<Media>> {
-        let mut q=self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN playlist_entries p ON p.media_id=m.id WHERE p.playlist_id=?1 ORDER BY p.position")?;
+        let mut q=self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m JOIN playlist_entries p ON p.media_id=m.id WHERE p.playlist_id=?1 AND m.kind<>'trashed_recording' ORDER BY p.position")?;
         Ok(q.query_map([id], decode_media)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+    /// Edit entries by position so repeated tracks remain independent.
+    pub fn edit_playlist(&mut self, id: i64, edit: PlaylistEdit) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM playlists WHERE id=?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            bail!("Playlist no longer exists");
+        }
+        let mut query = tx.prepare(
+            "SELECT p.media_id,m.kind<>'trashed_recording' FROM playlist_entries p JOIN media m ON m.id=p.media_id WHERE p.playlist_id=?1 ORDER BY p.position",
+        )?;
+        let mut entries: Vec<(String, bool)> = query
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(query);
+        let visible = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, show))| show.then_some(i))
+            .collect::<Vec<_>>();
+        match edit {
+            PlaylistEdit::Move { from, to } => {
+                let (Some(&from), Some(&to)) = (visible.get(from), visible.get(to)) else {
+                    bail!("Invalid playlist position");
+                };
+                let entry = entries.remove(from);
+                entries.insert(to, entry);
+            }
+            PlaylistEdit::Remove(index) => {
+                let Some(&index) = visible.get(index) else {
+                    bail!("Invalid playlist position");
+                };
+                entries.remove(index);
+            }
+            PlaylistEdit::Append(media) => entries.push((media, true)),
+        }
+        tx.execute("DELETE FROM playlist_entries WHERE playlist_id=?1", [id])?;
+        for (position, (media, _)) in entries.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO playlist_entries(playlist_id,position,media_id) VALUES(?1,?2,?3)",
+                params![id, sql_int(position as u64)?, media],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
     pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
         if name.trim().is_empty() {
@@ -853,6 +910,21 @@ impl Store {
             params![id, title.trim()],
         )?;
         Ok(())
+    }
+    /// Hide a managed recording without deleting its history, favorites or playlist entries.
+    pub fn trash_recording(&self, id: &str) -> Result<()> {
+        let count = self.conn.execute(
+            "UPDATE media SET kind='trashed_recording' WHERE id=?1 AND kind='recording' AND provider='local'", [id]
+        )?;
+        if count != 1 {
+            bail!("Recording no longer exists");
+        }
+        Ok(())
+    }
+    pub fn restore_recording(&self, location: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE media SET kind='recording' WHERE location=?1 AND kind='trashed_recording' AND provider='local'", [location]
+        )? == 1)
     }
     pub fn remove_media(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM media WHERE id=?1", [id])?;

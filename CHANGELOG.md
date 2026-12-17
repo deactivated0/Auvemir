@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Add public YouTube Music catalog search for songs, albums, artists and playlists, with regional charts, discovery, new releases and genre browsing.
+- Show live recording peaks and move managed recordings to a recoverable trash folder.
+- Edit saved playlist entries, sync server tracks to Subsonic playlists and import local CUE sheets into managed WAV tracks. Compressed CUE sources require FFmpeg.
+- Refresh release packages and screenshots through the release workflow.
+
+YouTube Music playback requires a directly available audio stream. Account sign-in and protected streams are not supported.
+
 ## 0.4.0
 
 - Add watched library folders, exclusions, and reviewed duplicate and missing-file cleanup.

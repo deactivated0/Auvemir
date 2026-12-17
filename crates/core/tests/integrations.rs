@@ -503,3 +503,44 @@ async fn libre_fm_now_playing_uses_signed_modern_api() {
     assert!(!request.contains("timestamp="));
     assert!(!request.contains("api_secret="));
 }
+
+#[tokio::test]
+async fn subsonic_playlist_sync_uses_only_tracks_from_the_selected_server() {
+    let (endpoint, request) =
+        mock(r#"{"subsonic-response":{"status":"ok","playlist":{"id":"remote-1"}}}"#).await;
+    let server = Server {
+        id: "music".into(),
+        name: "Music".into(),
+        protocol: "subsonic".into(),
+        endpoint,
+        username: "user".into(),
+    };
+    let song = Media::new(
+        MediaKind::OnlineMusic,
+        "server:music",
+        "auvemir://server/music/song-1",
+        "Song",
+    );
+    let wrong = Media::new(
+        MediaKind::OnlineMusic,
+        "server:other",
+        "auvemir://server/other/song-2",
+        "Other",
+    );
+    assert!(
+        server
+            .sync_playlist("secret", "Mix", None, &[wrong])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        server
+            .sync_playlist("secret", "Mix", None, &[song])
+            .await
+            .unwrap(),
+        "remote-1"
+    );
+    let request = request.await.unwrap();
+    assert!(request.starts_with("GET /rest/createPlaylist.view?"));
+    assert!(request.contains("name=Mix") && request.contains("songId=song-1"));
+}
