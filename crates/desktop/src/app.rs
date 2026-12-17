@@ -1,3 +1,7 @@
+#[path = "app_audio_recovery.rs"]
+mod audio_recovery;
+#[path = "app_downloads.rs"]
+mod downloads;
 #[path = "app_library.rs"]
 mod library;
 #[path = "app_podcasts.rs"]
@@ -121,8 +125,9 @@ enum Command {
     LyricsFetched(String, u64, std::result::Result<String, String>),
     SaveLyrics(String, String),
     SeekLyric(String, i32),
-    Downloaded(String, PathBuf),
-    DownloadFailed(String),
+    DownloadResult(String, std::result::Result<PathBuf, String>),
+    DownloadDeleted(String, std::result::Result<(), String>),
+    DownloadProgress(String, u64, Option<u64>),
     Notice(String),
     ConfigureSync(String, String, String, String),
     SyncFinished(std::result::Result<auvemir_core::sync::Snapshot, String>),
@@ -138,6 +143,9 @@ enum Command {
     ArtSelected(Media),
     Metadata(Media, Vec<auvemir_core::metadata::Candidate>),
     ConfigureApi(String, String),
+    YoutubeAuthorize(String, String),
+    YoutubeAuthorized(std::result::Result<auvemir_core::youtube_oauth::Credentials, String>),
+    YoutubeAccountItems(Vec<Media>),
     ImportReference(String, String),
     ReferenceLoaded(auvemir_core::metadata::ReferencePlaylist),
     CastEvent(u64, crate::casting::Event),
@@ -416,6 +424,7 @@ pub fn run() -> Result<()> {
         let _ = native_tx.send(Command::Native(a, b, n));
     });
     bind!(on_configure_api,kind,secret=>Command::ConfigureApi(kind.to_string(),secret.to_string()));
+    bind!(on_youtube_authorize,id,secret=>Command::YoutubeAuthorize(id.to_string(),secret.to_string()));
     bind!(on_room_action,action,value=>Command::RoomAction(action.to_string(),value.to_string()));
     bind!(on_import_reference,provider,url=>Command::ImportReference(provider.to_string(),url.to_string()));
     bind!(on_configure_discord,id=>Command::ConfigureDiscord(id.to_string()));
@@ -607,7 +616,19 @@ struct Worker {
     recorder: Option<Recorder>,
     recording_generation: u64,
     layer_generation: u64,
+    device_recovery: Option<audio_recovery::Recovery>,
+    recovery_paused_generation: Option<u64>,
+    youtube_authorizing: bool,
     download_cancel: Option<tokio::sync::watch::Sender<bool>>,
+    download_queue: crate::download_queue::Queue,
+    download_active: Option<String>,
+    download_progress: Option<(u64, Option<u64>)>,
+    download_queue_view: bool,
+    download_queue_selected: Option<String>,
+    deleting_download: Option<String>,
+    allow_metered_downloads: bool,
+    download_quota_index: usize,
+    next_download_check: Instant,
     last_save: Instant,
     bookmark_ids: Vec<(String, u64)>,
     chapter_media_id: Option<String>,
@@ -1049,6 +1070,15 @@ impl Worker {
         })
         .map_err(|e| tracing::warn!(%e, "Library watcher unavailable"))
         .ok();
+        let download_queue =
+            serde_json::from_str(&db.setting("download-queue-v1")?.unwrap_or_default())
+                .unwrap_or_default();
+        let allow_metered_downloads = db.setting("metered-downloads")?.as_deref() == Some("true");
+        let download_quota_index = db
+            .setting("download-quota-index")?
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|i| *i < 6)
+            .unwrap_or(3);
         Ok(Self {
             base,
             db,
@@ -1125,7 +1155,19 @@ impl Worker {
             recorder: None,
             recording_generation: 0,
             layer_generation: 0,
+            device_recovery: None,
+            recovery_paused_generation: None,
+            youtube_authorizing: false,
             download_cancel: None,
+            download_queue,
+            download_active: None,
+            download_progress: None,
+            download_queue_view: false,
+            download_queue_selected: None,
+            deleting_download: None,
+            allow_metered_downloads,
+            download_quota_index,
+            next_download_check: Instant::now(),
             last_save: Instant::now(),
             bookmark_ids: vec![],
             chapter_media_id: None,
@@ -1464,6 +1506,18 @@ impl Worker {
                     "appearance-light" => self.set_theme(if value { 4 } else { 0 })?,
                     "motion-reduced" => self.reduce_motion = value,
                     "replay-gain" => self.audio.dsp.replay_gain.store(value, Ordering::Relaxed),
+                    "metered-downloads" => {
+                        self.allow_metered_downloads = value;
+                        if !value && !crate::platform::network_unmetered() {
+                            if let Some(cancel) = &self.download_cancel {
+                                let _ = cancel.send(true);
+                            }
+                            if let Some(cancel) = &self.automatic_cancel {
+                                let _ = cancel.send(true);
+                            }
+                        }
+                        self.next_download_check = Instant::now();
+                    }
                     "podcast-refresh" => {
                         self.podcast_refresh = value;
                         self.next_podcast_refresh = Instant::now();
@@ -1553,7 +1607,10 @@ impl Worker {
             }
             Command::AutomaticDownload(id, result) => {
                 self.automatic_busy = false;
-                self.automatic_cancel = None;
+                let canceled = self
+                    .automatic_cancel
+                    .take()
+                    .is_some_and(|sender| *sender.borrow());
                 match result {
                     Ok(path) => {
                         self.db.attach_automatic_download(
@@ -1561,6 +1618,15 @@ impl Worker {
                             path.to_str().context("Invalid download path")?,
                         )?;
                         self.status = "Podcast episode downloaded automatically.".into();
+                    }
+                    Err(_)
+                        if canceled
+                            && self.podcast_auto_download
+                            && !self.download_network_allowed() =>
+                    {
+                        if let Some(media) = self.db.get(&id)? {
+                            self.automatic_queue.push_front(media);
+                        }
                     }
                     Err(error) => tracing::warn!(%error, "Automatic download failed"),
                 }
@@ -1721,6 +1787,7 @@ impl Worker {
                 }
             }
             Command::Navigate(p) => {
+                self.download_queue_view = false;
                 self.remote_request_generation = self.remote_request_generation.wrapping_add(1);
                 self.remote_has_more = false;
                 self.remote_server_id = None;
@@ -1865,7 +1932,9 @@ impl Worker {
                         });
                         self.listen_queued = false;
                     }
-                    let playing = !self.transport.interrupted
+                    let recovery_paused = self.recovery_paused_generation.take() == Some(g);
+                    let playing = !recovery_paused
+                        && !self.transport.interrupted
                         && (!self.rooms.following
                             || self
                                 .rooms
@@ -2074,6 +2143,7 @@ impl Worker {
                 self.refresh()?;
             }
             Command::Search(query, page) => {
+                self.download_queue_view = false;
                 if page == 9 {
                     self.db.remember_search(&query)?;
                 }
@@ -2325,6 +2395,39 @@ impl Worker {
                 self.refresh()?;
             }
             Command::Collection(id) => {
+                if let Some(playlist) = id.strip_prefix("yt-account:") {
+                    let credentials: auvemir_core::youtube_oauth::Credentials =
+                        serde_json::from_str(&crate::credentials::load("youtube-oauth")?)?;
+                    let playlist = playlist.to_owned();
+                    anyhow::ensure!(
+                        self.servers.iter().any(|s| s.id == "native-youtube-music"),
+                        "Enable the YouTube Music connection first"
+                    );
+                    self.status = "Loading account playlist…".into();
+                    self.view_job(async move {
+                        let items = auvemir_core::youtube_oauth::playlist_items(
+                            &credentials,
+                            &playlist,
+                            "native-youtube-music",
+                        )
+                        .await?;
+                        Ok(Command::YoutubeAccountItems(items))
+                    });
+                    return Ok(());
+                }
+                if let Some(id) = id.strip_prefix("dl-delete:") {
+                    self.remove_download(id)?;
+                    return Ok(());
+                }
+                if id == "dl-delete-cancel" {
+                    self.collections.clear();
+                    self.refresh()?;
+                    return Ok(());
+                }
+                if self.download_collection(&id)? {
+                    return Ok(());
+                }
+
                 if let Some(index) = id.strip_prefix("search-history:") {
                     let query = self
                         .db
@@ -2777,18 +2880,28 @@ impl Worker {
                     self.duration(),
                 ))?;
             }
-            Command::Downloaded(id, path) => {
-                self.db
-                    .attach_download(&id, path.to_str().context("Download path is not UTF-8")?)?;
-                self.rooms.missing = None;
-                self.download_cancel = None;
-                self.refresh()?;
-                self.status = "Download complete. Listening progress was preserved.".into();
+            Command::DownloadProgress(id, received, total) => {
+                if self.download_active.as_deref() == Some(&id) {
+                    self.download_progress = Some((received, total));
+                    if self.download_queue_view && self.download_queue_selected.is_none() {
+                        self.show_download_queue()?;
+                    }
+                }
             }
-            Command::DownloadFailed(error) => {
-                self.download_cancel = None;
-                self.status = error;
+            Command::DownloadDeleted(id, result) => {
+                if self.deleting_download.as_deref() == Some(&id) {
+                    self.deleting_download = None;
+                }
+                match result {
+                    Ok(()) => {
+                        self.db.forget_download(&id)?;
+                        self.status = "Offline copy removed.".into();
+                        self.refresh()?;
+                    }
+                    Err(error) => self.status = format!("Could not remove offline copy: {error}"),
+                }
             }
+            Command::DownloadResult(id, result) => self.finish_download(id, result)?,
             Command::PlaylistSynced(local, server, remote) => {
                 self.db
                     .set(&format!("subsonic-playlist:{server}:{local}"), &remote)?;
@@ -3086,6 +3199,51 @@ impl Worker {
                 if let Some(path) = self.pending_export.take() {
                     crate::platform::export_document(&path.to_string_lossy(), "Auvemir.sync")?;
                 }
+            }
+            Command::YoutubeAuthorize(id, secret) => {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    anyhow::ensure!(
+                        !self.youtube_authorizing,
+                        "Authorization is already in progress"
+                    );
+                    self.youtube_authorizing = true;
+                    self.status = "Complete Google authorization in your browser.".into();
+                    self.job(async move {
+                        let result = auvemir_core::youtube_oauth::authorize(id, secret, |url| {
+                            webbrowser::open(url).context("Could not open the system browser")
+                        })
+                        .await
+                        .map_err(|e| e.to_string());
+                        Ok(Command::YoutubeAuthorized(result))
+                    });
+                }
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                {
+                    let _ = (id, secret);
+                    bail!("Desktop OAuth is unavailable on mobile");
+                }
+            }
+            Command::YoutubeAuthorized(result) => {
+                self.youtube_authorizing = false;
+                match result {
+                    Ok(credentials) => {
+                        crate::credentials::save(
+                            "youtube-oauth",
+                            &serde_json::to_string(&credentials)?,
+                        )?;
+                        self.status = "YouTube account connected with read-only access.".into();
+                    }
+                    Err(error) => self.status = error,
+                }
+            }
+            Command::YoutubeAccountItems(items) => {
+                self.db.upsert(&items)?;
+                self.page = 2;
+                self.collections.clear();
+                self.view = items;
+                self.view_dirty = true;
+                self.status = format!("Loaded {} account playlist items.", self.view.len());
             }
             Command::ConfigureApi(kind, secret) => {
                 if !["genius", "acoustid", "fanart", "spotify", "youtube"].contains(&kind.as_str())
@@ -3517,6 +3675,88 @@ impl Worker {
     }
 
     fn action(&mut self, a: &str) -> Result<()> {
+        if a == "youtube-account-disconnect" {
+            crate::credentials::remove("youtube-oauth")?;
+            self.status = "YouTube account credentials removed from this device.".into();
+            return Ok(());
+        }
+        if a == "youtube-account-playlists" {
+            let credentials: auvemir_core::youtube_oauth::Credentials =
+                serde_json::from_str(&crate::credentials::load("youtube-oauth")?)?;
+            self.page = 2;
+            self.view.clear();
+            self.view_dirty = true;
+            self.collections.clear();
+            self.status = "Loading your YouTube playlists…".into();
+            self.view_job(async move {
+                let rows = auvemir_core::youtube_oauth::playlists(&credentials)
+                    .await?
+                    .into_iter()
+                    .map(|(id, title)| {
+                        (
+                            format!("yt-account:{id}"),
+                            title,
+                            "YouTube account playlist".into(),
+                        )
+                    })
+                    .collect();
+                Ok(Command::Collections(rows))
+            });
+            return Ok(());
+        }
+        if a == "retry-audio-output" {
+            if let Some(recovery) = &mut self.device_recovery {
+                recovery.attempts = 0;
+                recovery.next = Some(Instant::now());
+                self.status = "Retrying audio output.".into();
+            } else {
+                self.status = "No audio output recovery is pending.".into();
+            }
+            return Ok(());
+        }
+        if let Some(index) = a.strip_prefix("download-quota:") {
+            let index: usize = index.parse()?;
+            anyhow::ensure!(index < 6, "Invalid download quota");
+            self.download_quota_index = index;
+            self.db.set("download-quota-index", &index.to_string())?;
+            self.status = "Download storage limit updated.".into();
+            return Ok(());
+        }
+        if let Some(id) = a.strip_prefix("download-remove-review:") {
+            let media = self.db.get(id)?.context("Audio no longer exists")?;
+            anyhow::ensure!(
+                self.db.download_path(id)?.is_some(),
+                "No offline copy exists"
+            );
+            self.page = 9;
+            self.view.clear();
+            self.view_dirty = true;
+            self.collections = vec![
+                (
+                    format!("dl-delete:{id}"),
+                    "Confirm removal".into(),
+                    media.title.clone(),
+                ),
+                ("dl-delete-cancel".into(), "Cancel".into(), String::new()),
+            ];
+            self.status =
+                "Remove the managed offline copy? Listening progress will be kept.".into();
+            return Ok(());
+        }
+        if let Some(id) = a.strip_prefix("download-add:") {
+            let media = self
+                .view
+                .iter()
+                .find(|m| m.id == id)
+                .cloned()
+                .or(self.db.get(id)?)
+                .context("Audio is no longer available")?;
+            return self.enqueue_download(media);
+        }
+        if a != "download-queue" {
+            self.download_queue_view = false;
+        }
+
         if a == "silence-skip" {
             if self.silence_media.is_some() {
                 if let Some(cancel) = self.silence_cancel.take() {
@@ -4516,61 +4756,13 @@ impl Worker {
                 self.status = format!("{} bookmarks. Choose one to resume.", bookmarks.len());
             }
             "download" => {
-                if let Some(cancel) = self.download_cancel.take() {
-                    let _ = cancel.send(true);
-                    self.status = "Download paused; choose Download to resume".into();
-                } else {
-                    let m = self
-                        .current
-                        .clone()
-                        .context("Play a public-domain book or podcast first")?;
-                    let providers = self.providers()?;
-                    let server = self
-                        .servers
-                        .iter()
-                        .find(|s| m.provider == format!("server:{}", s.id))
-                        .cloned();
-                    let secret = server
-                        .as_ref()
-                        .map(|s| crate::credentials::load(&s.id))
-                        .transpose()?;
-                    let default_client = providers.client;
-                    let dir = self.base.join("downloads");
-                    let (tx, rx) = tokio::sync::watch::channel(false);
-                    self.download_cancel = Some(tx);
-                    let notice = self.tx.clone();
-                    self.status = "Downloading authorized audio…".into();
-                    self.job(async move {
-                        let result = async {
-                            let (source, downloader) =
-                                if let (Some(server), Some(secret)) = (server, secret) {
-                                    let resolved = server.resolve(&secret, &m).await?;
-                                    let mut source = m.clone();
-                                    source.location = resolved.location;
-                                    (source, Downloader::personal_server(resolved.client))
-                                } else {
-                                    (m.clone(), Downloader::new(default_client))
-                                };
-                            downloader
-                                .download(&source, &dir, rx, move |p| {
-                                    let _ = notice.try_send(Command::Notice(format!(
-                                        "Downloading {:.1} MiB{}",
-                                        p.received as f64 / 1048576.0,
-                                        p.total
-                                            .map(|n| format!(" / {:.1} MiB", n as f64 / 1048576.0))
-                                            .unwrap_or_default()
-                                    )));
-                                })
-                                .await
-                        }
-                        .await;
-                        Ok(match result {
-                            Ok(path) => Command::Downloaded(m.id, path),
-                            Err(e) => Command::DownloadFailed(e.to_string()),
-                        })
-                    });
-                }
+                let media = self
+                    .current
+                    .clone()
+                    .context("Select a podcast or audiobook first")?;
+                self.enqueue_download(media)?;
             }
+            "download-queue" => self.show_download_queue()?,
             "recording-trash-list" => self.show_recording_trash()?,
             "record" => {
                 if let Some(r) = self.recorder.take() {
@@ -4808,6 +5000,14 @@ impl Worker {
         true
     }
     fn begin_play(&mut self, explicit_offset: Option<u64>) -> Result<()> {
+        self.recovery_paused_generation = None;
+        anyhow::ensure!(
+            !self
+                .deleting_download
+                .as_ref()
+                .is_some_and(|id| self.queue.current().is_some_and(|m| &m.id == id)),
+            "This offline copy is being removed"
+        );
         let mut m = self
             .queue
             .current()
@@ -5074,6 +5274,14 @@ impl Worker {
         Ok(())
     }
     fn tick(&mut self) -> Result<()> {
+        self.recover_audio_device()?;
+
+        if Instant::now() >= self.next_download_check {
+            self.next_download_check = Instant::now() + Duration::from_secs(5);
+            self.start_queued_download()?;
+            self.start_automatic_download()?;
+        }
+
         self.promote_gapless()?;
         if self.cast.is_none()
             && self.audio.playing()
@@ -5547,6 +5755,8 @@ impl Worker {
         let replay_gain = self.audio.dsp.replay_gain.load(Ordering::Relaxed);
         let crossfade_seconds = self.crossfade_seconds as i32;
         let podcast_refresh = self.podcast_refresh;
+        let allow_metered_downloads = self.allow_metered_downloads;
+        let download_quota_index = self.download_quota_index as i32;
         let podcast_auto_download = self.podcast_auto_download;
         let loading = self.loading;
         let scanning = self.scanning;
@@ -5609,6 +5819,8 @@ impl Worker {
             u.set_crossfade_seconds(crossfade_seconds);
             u.set_podcast_refresh(podcast_refresh);
             u.set_podcast_auto_download(podcast_auto_download);
+            u.set_allow_metered_downloads(allow_metered_downloads);
+            u.set_download_quota_index(download_quota_index);
             u.set_sort_index(sort);
             u.set_loading(loading);
             u.set_scanning(scanning);

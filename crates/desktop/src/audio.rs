@@ -302,6 +302,7 @@ impl Drop for BufferedAudio {
 
 pub struct Audio {
     device: Option<MixerDeviceSink>,
+    device_error: Arc<AtomicBool>,
     output_id: Option<String>,
     pub player: Option<Player>,
     pub duration_ms: u64,
@@ -322,6 +323,7 @@ impl Audio {
     pub fn new() -> Self {
         Self {
             device: None,
+            device_error: Arc::new(AtomicBool::new(false)),
             output_id: None,
             player: None,
             duration_ms: 0,
@@ -376,17 +378,46 @@ impl Audio {
     fn mixer(&mut self) -> Result<&rodio::mixer::Mixer> {
         if self.device.is_none() {
             use cpal::traits::{DeviceTrait, HostTrait};
+            let error = self.device_error.clone();
+            let callback = move |err: cpal::Error| {
+                use cpal::ErrorKind;
+                match err.kind() {
+                    ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {}
+                    _ => {
+                        tracing::warn!(%err, "Audio output stream failed");
+                        error.store(true, Ordering::Release);
+                    }
+                }
+            };
             self.device = Some(if let Some(id) = &self.output_id {
                 let device = cpal::default_host()
                     .output_devices()?
                     .find(|device| device.id().is_ok_and(|value| value.to_string() == *id))
                     .context("Selected audio output is unavailable")?;
-                DeviceSinkBuilder::from_device(device)?.open_stream()?
+                DeviceSinkBuilder::from_device(device)?
+                    .with_error_callback(callback)
+                    .open_stream()?
             } else {
-                DeviceSinkBuilder::open_default_sink().context("No usable audio output device")?
+                DeviceSinkBuilder::from_default_device()?
+                    .with_error_callback(callback)
+                    .open_stream()
+                    .context("No usable audio output device")?
             });
         }
         Ok(self.device.as_ref().unwrap().mixer())
+    }
+    pub fn take_device_error(&self) -> bool {
+        self.device_error.swap(false, Ordering::AcqRel)
+    }
+    pub fn reset_device(&mut self) {
+        self.stop_all();
+        self.device = None;
+        // A late callback from the old stream cannot invalidate the new one.
+        self.device_error = Arc::new(AtomicBool::new(false));
+    }
+    pub fn open_device(&mut self) -> Result<()> {
+        self.mixer()?;
+        Ok(())
     }
     pub fn play(&mut self, p: Prepared, offset_ms: u64) -> Result<()> {
         self.play_state(p, offset_ms, true)

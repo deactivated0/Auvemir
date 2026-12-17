@@ -6,6 +6,7 @@ mod casting;
 mod controls;
 mod credentials;
 mod cue;
+mod download_queue;
 mod dsp;
 mod ffmpeg_audio;
 mod fingerprint;

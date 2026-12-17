@@ -21,6 +21,7 @@ extern "C" {
     fn discover(kind: i32, query: &str, country: &str);
     fn clear_discovery();
     fn open_result(index: i32);
+    fn follow_current();
 }
 
 #[derive(Deserialize)]
@@ -28,6 +29,14 @@ struct Track {
     index: i32,
     title: String,
     source: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    album: String,
+    #[serde(default)]
+    genre: String,
+    #[serde(default)]
+    year: String,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +47,9 @@ struct Snapshot {
     status: String,
     playing: bool,
     persistent: bool,
+    #[serde(rename = "canFollow")]
+    can_follow: bool,
+    following: bool,
     position: f32,
     duration: f32,
 }
@@ -50,6 +62,8 @@ thread_local! {
 
 fn update_list(ui: &WebWindow) {
     let query = ui.get_query().to_lowercase();
+    let genre = ui.get_genre_filter().to_lowercase();
+    let year = ui.get_year_filter();
     let rows = (if ui.get_mode() == 0 {
         &TRACKS
     } else {
@@ -59,7 +73,20 @@ fn update_list(ui: &WebWindow) {
         tracks
             .borrow()
             .iter()
-            .filter(|track| ui.get_mode() != 0 || track.title.to_lowercase().contains(&query))
+            .filter(|track| {
+                ui.get_mode() != 0
+                    || ([
+                        &track.title,
+                        &track.artist,
+                        &track.album,
+                        &track.genre,
+                        &track.year,
+                    ]
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&query))
+                        && track.genre.to_lowercase().contains(&genre)
+                        && (year.is_empty() || track.year == year.as_str()))
+            })
             .map(|track| WebTrack {
                 index: track.index,
                 title: track.title.clone().into(),
@@ -83,6 +110,7 @@ pub fn start() -> Result<(), JsValue> {
             play_index(index);
         }
     });
+    ui.on_follow_current(follow_current);
     ui.on_discover(move |kind, query, country| discover(kind, query.as_str(), country.as_str()));
     let weak = ui.as_weak();
     ui.on_change_mode(move || {
@@ -105,44 +133,53 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     let weak = ui.as_weak();
-    let listener =
-        Closure::<dyn FnMut(String)>::new(move |json: String| {
-            let Some(ui) = weak.upgrade() else { return };
-            let Ok(snapshot) = serde_json::from_str::<Snapshot>(&json) else {
-                return;
-            };
-            let changed = TRACKS.with(|tracks| {
-                let mut tracks = tracks.borrow_mut();
-                let changed = tracks.len() != snapshot.tracks.len()
-                    || tracks.iter().zip(&snapshot.tracks).any(|(a, b)| {
-                        a.index != b.index || a.title != b.title || a.source != b.source
-                    });
-                if changed {
-                    *tracks = snapshot.tracks;
-                }
-                changed
-            });
-            let results_changed = RESULTS.with(|results| {
-                let mut results = results.borrow_mut();
-                let changed = results.len() != snapshot.results.len()
-                    || results.iter().zip(&snapshot.results).any(|(a, b)| {
-                        a.index != b.index || a.title != b.title || a.source != b.source
-                    });
-                if changed {
-                    *results = snapshot.results;
-                }
-                changed
-            });
-            if changed || results_changed {
-                update_list(&ui);
+    let listener = Closure::<dyn FnMut(String)>::new(move |json: String| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Ok(snapshot) = serde_json::from_str::<Snapshot>(&json) else {
+            return;
+        };
+        let changed = TRACKS.with(|tracks| {
+            let mut tracks = tracks.borrow_mut();
+            let changed = tracks.len() != snapshot.tracks.len()
+                || tracks.iter().zip(&snapshot.tracks).any(|(a, b)| {
+                    a.index != b.index
+                        || a.title != b.title
+                        || a.source != b.source
+                        || a.genre != b.genre
+                        || a.year != b.year
+                });
+            if changed {
+                *tracks = snapshot.tracks;
             }
-            ui.set_now_title(snapshot.title.into());
-            ui.set_status(snapshot.status.into());
-            ui.set_playing(snapshot.playing);
-            ui.set_persistent(snapshot.persistent);
-            ui.set_progress(snapshot.position);
-            ui.set_duration(snapshot.duration);
+            changed
         });
+        let results_changed = RESULTS.with(|results| {
+            let mut results = results.borrow_mut();
+            let changed = results.len() != snapshot.results.len()
+                || results.iter().zip(&snapshot.results).any(|(a, b)| {
+                    a.index != b.index
+                        || a.title != b.title
+                        || a.source != b.source
+                        || a.genre != b.genre
+                        || a.year != b.year
+                });
+            if changed {
+                *results = snapshot.results;
+            }
+            changed
+        });
+        if changed || results_changed {
+            update_list(&ui);
+        }
+        ui.set_now_title(snapshot.title.into());
+        ui.set_status(snapshot.status.into());
+        ui.set_playing(snapshot.playing);
+        ui.set_persistent(snapshot.persistent);
+        ui.set_can_follow(snapshot.can_follow);
+        ui.set_following(snapshot.following);
+        ui.set_progress(snapshot.position);
+        ui.set_duration(snapshot.duration);
+    });
     subscribe(listener.as_ref().unchecked_ref());
     listener.forget();
     ui.show()

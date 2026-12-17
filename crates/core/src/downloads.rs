@@ -191,7 +191,7 @@ impl Downloader {
                 .and_then(|n| n.checked_add(received))
         });
         if total.is_some_and(|n| n > self.max_bytes) {
-            bail!("Download exceeds the 2 GiB limit");
+            bail!("Download exceeds the configured size limit");
         }
         if total.is_some_and(|n| {
             n.saturating_sub(received).saturating_add(RESERVE)
@@ -265,6 +265,21 @@ impl Downloader {
     }
 }
 
+/// Remove only the partial files whose names are derived from this media identity.
+pub fn remove_partial_download(dir: &Path, id: &str) -> Result<()> {
+    let key = stable_id("download", id);
+    for suffix in ["part", "resume.json"] {
+        let path = dir.join(format!("{key}.{suffix}"));
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => std::fs::remove_file(path)?,
+            Ok(_) => bail!("Partial download is not a regular file"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Remove only a verified file in the application's managed download directory.
 pub async fn remove_automatic_download(dir: &Path, path: &Path, id: &str) -> Result<()> {
     let expected = dir.join(format!("{}.audio", stable_id("download", id)));
@@ -302,6 +317,33 @@ mod tests {
         let mut d = Downloader::new(crate::network::client(true).unwrap());
         d.allow_local = true;
         d
+    }
+    #[test]
+    fn removing_partial_preserves_completed_and_other_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = stable_id("download", "episode");
+        for suffix in ["part", "resume.json", "audio", "manifest.json"] {
+            std::fs::write(dir.path().join(format!("{key}.{suffix}")), b"data").unwrap();
+        }
+        let other = dir.path().join("other.part");
+        std::fs::write(&other, b"other").unwrap();
+        remove_partial_download(dir.path(), "episode").unwrap();
+        assert!(!dir.path().join(format!("{key}.part")).exists());
+        assert!(!dir.path().join(format!("{key}.resume.json")).exists());
+        assert!(dir.path().join(format!("{key}.audio")).exists());
+        assert!(dir.path().join(format!("{key}.manifest.json")).exists());
+        assert!(other.exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn removing_partial_rejects_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("unrelated");
+        std::fs::write(&target, b"keep").unwrap();
+        let key = stable_id("download", "episode");
+        std::os::unix::fs::symlink(&target, dir.path().join(format!("{key}.part"))).unwrap();
+        assert!(remove_partial_download(dir.path(), "episode").is_err());
+        assert!(target.exists());
     }
     #[tokio::test]
     async fn resumed_download_verifies_identity_and_total_length() {

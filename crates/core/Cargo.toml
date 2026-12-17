@@ -25,6 +25,7 @@ argon2 = "0.5"
 chacha20poly1305 = { version = "0.10", features = ["std"] }
 rand = "0.9"
 sha2 = "0.11"
+base64 = "0.23"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 tokio-rustls = "0.26"
 mdns-sd = "0.17"

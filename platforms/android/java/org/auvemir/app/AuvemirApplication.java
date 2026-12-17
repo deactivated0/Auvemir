@@ -39,6 +39,14 @@ public final class AuvemirApplication extends Application {
     public void recording(int state){AudioService.setRecording(state);}
     public void userTransport(){AudioService.userTransport();}
     public void stopAudio(){stopService(new Intent(this,AudioService.class));}
+    public boolean networkUnmetered() {
+        android.net.ConnectivityManager manager = getSystemService(android.net.ConnectivityManager.class);
+        if (manager == null || manager.isActiveNetworkMetered()) return false;
+        android.net.Network network = manager.getActiveNetwork();
+        android.net.NetworkCapabilities capabilities = network == null ? null : manager.getNetworkCapabilities(network);
+        return capabilities != null && capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            && capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
     public synchronized String credential(String action,String id,String secret)throws Exception{
         if(id.length()>1024||secret.length()>65536)throw new IOException("Credential is too large");
         SharedPreferences prefs=getSharedPreferences("secure-credentials",MODE_PRIVATE);if(action.equals("remove")){if(!prefs.edit().remove(id).commit())throw new IOException("Cannot remove credential");return "";}

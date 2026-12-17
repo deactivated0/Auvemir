@@ -16,6 +16,7 @@ unsafe extern "C" {
         secret: *const c_char,
     ) -> *mut c_char;
     fn auvemir_shutdown();
+    fn auvemir_network_unmetered() -> i32;
     fn auvemir_reduce_motion() -> bool;
     fn auvemir_user_transport();
     fn auvemir_routes();
@@ -118,4 +119,8 @@ pub fn user_transport() {
 
 pub fn reduced_motion() -> bool {
     unsafe { auvemir_reduce_motion() }
+}
+
+pub fn network_unmetered() -> Result<bool> {
+    Ok(unsafe { auvemir_network_unmetered() } != 0)
 }

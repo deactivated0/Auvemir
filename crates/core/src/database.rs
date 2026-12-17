@@ -687,6 +687,9 @@ impl Store {
         )
     }
     pub fn forget_automatic_download(&self, id: &str) -> Result<()> {
+        self.forget_download(id)
+    }
+    pub fn forget_download(&self, id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM automatic_downloads WHERE media_id=?1", [id])?;
         tx.execute("DELETE FROM downloads WHERE media_id=?1", [id])?;

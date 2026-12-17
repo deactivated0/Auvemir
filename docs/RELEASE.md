@@ -23,3 +23,14 @@ signed with a different key cannot be updated in place.
 
 Apple and desktop distribution signing still require the appropriate platform
 identities and, for iOS, provisioning. Never commit private keys or profiles.
+
+## YouTube account playlists
+
+On desktop, create a Google OAuth client of type Desktop app, enable the YouTube
+Data API and enter its client ID and secret in Settings, Metadata and lyrics.
+Connect Google to authorize read-only access in the system browser. The refresh
+token is stored in the operating system credential store. Account playlists can
+then be opened from Online. Disconnect removes the local credential. Google
+may require OAuth consent verification for distribution to other users. Private
+and protected audio is not made playable by the Data API. Mobile authorization
+requires the platform Google SDK and is not implemented.

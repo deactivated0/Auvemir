@@ -1,6 +1,6 @@
 // Cache only the application's own static shell. Audio is stored in IndexedDB
 // after the user opts in, and remote audio is never cached here.
-const CACHE = "auvemir-shell-0.6.0";
+const CACHE = "auvemir-shell-0.7.0";
 const scope = new URL(self.registration.scope);
 function shellUrl(value) {
     const url = new URL(value, scope);

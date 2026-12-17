@@ -165,3 +165,15 @@ pub fn user_transport() {
     #[cfg(target_os = "ios")]
     crate::mobile_ios::user_transport();
 }
+
+/// Background transfers wait for an unmetered, available mobile connection.
+pub fn network_unmetered() -> bool {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        native::network_unmetered().unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        true
+    }
+}
