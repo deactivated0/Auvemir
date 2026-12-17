@@ -26,8 +26,17 @@ jobs:
       - name: macOS native dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install llvm cmake
-          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+          set -euo pipefail
+          developer="$(xcode-select -p)"
+          clang_lib="$developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          if [[ ! -f "$clang_lib/libclang.dylib" ]]; then
+            export HOMEBREW_NO_AUTO_UPDATE=1
+            brew install llvm
+            clang_lib="$(brew --prefix llvm)/lib"
+          fi
+          test -f "$clang_lib/libclang.dylib"
+          command -v cmake >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+          echo "LIBCLANG_PATH=$clang_lib" >> "$GITHUB_ENV"
       - name: Windows native dependencies
         if: runner.os == 'Windows'
         shell: pwsh
