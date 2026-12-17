@@ -100,6 +100,7 @@ export component MainWindow inherits Window {
     in-out property <string> station-id;
     in-out property <string> station-name;
     in-out property <string> station-url;
+    in-out property <string> podcast-country: "us";
     in-out property <string> station-country;
     in-out property <string> station-language;
     in-out property <string> station-tags;
@@ -346,7 +347,8 @@ export component MainWindow inherits Window {
                     }
                     if root.page == 4: HorizontalLayout {
                         spacing: 10px;
-                        Action { text: "US chart"; triggered => {root.action("podcasts-top");} }
+                        LineEdit { text <=> root.podcast-country; placeholder-text: "Country code"; width: 100px; height: 36px; accepted => {root.remote-search("chart:" + self.text,4);} }
+                        Action { text: "Country chart"; triggered => {root.remote-search("chart:" + root.podcast-country,4);} }
                         Action { text: "Genres"; triggered => {root.action("podcasts-genres");} }
                         Rectangle {}
                     }

@@ -2009,10 +2009,18 @@ impl Worker {
                     }
                     4 => {
                         let p = self.providers()?;
-                        self.status = "Searching podcasts…".into();
-                        self.view_job(
-                            async move { Ok(Command::Catalog(p.podcasts(&query).await?)) },
-                        );
+                        if let Some(country) = query.trim().strip_prefix("chart:") {
+                            let country = country.trim().to_ascii_lowercase();
+                            self.status = format!("Loading podcast chart for {country}…");
+                            self.view_job(async move {
+                                Ok(Command::Catalog(p.podcast_chart(&country).await?))
+                            });
+                        } else {
+                            self.status = "Searching podcasts…".into();
+                            self.view_job(async move {
+                                Ok(Command::Catalog(p.podcasts(&query).await?))
+                            });
+                        }
                     }
                     3 => {
                         let p = self.providers()?;
