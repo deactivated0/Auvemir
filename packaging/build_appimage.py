@@ -14,7 +14,12 @@ import urllib.request
 from build_linux import populate, checksums, publish, ROOT, DIST
 
 def download_asset(repo, name, destination):
-    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers={"User-Agent": "Auvemir-build"})
+    headers = {"User-Agent": "Auvemir-build", "Accept": "application/vnd.github+json"}
+    # Only the GitHub API request receives the token. Asset downloads are public.
+    token = os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers=headers)
     release = json.load(urllib.request.urlopen(request, timeout=30))
     asset = next(a for a in release["assets"] if a["name"] == name)
     data = urllib.request.urlopen(asset["browser_download_url"], timeout=60).read()

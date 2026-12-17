@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
     branches: [Main]
-    paths: ['Cargo.toml', 'platforms/web/Cargo.toml', 'packaging/build_android.py', '.github/workflows/release.yml']
+    paths: ['Cargo.toml', 'platforms/web/Cargo.toml', 'packaging/build_android.py', 'packaging/build_appimage.py', '.github/workflows/release.yml']
 permissions:
   contents: read
 jobs:
@@ -57,6 +57,8 @@ jobs:
         run: cargo +1.99.0 build --locked --release -p auvemir -j 2
       - name: Linux codec checks and packages
         if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 tests/verify_codecs.py target/release/auvemir --extended
           python3 packaging/build_linux.py portable
