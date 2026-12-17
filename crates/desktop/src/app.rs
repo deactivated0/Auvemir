@@ -54,6 +54,7 @@ enum Command {
     Search(String, i32),
     PreviewSearch(String),
     TestRadio(String),
+    SearchFilters(i32, String, String, bool),
     Subscribe(String, i32),
     SaveStation(Station),
     DeleteStation(String),
@@ -372,6 +373,7 @@ pub fn run() -> Result<()> {
     bind!(on_remote_search,q,page=>Command::Search(q.to_string(),page));
     bind!(on_preview_search,q=>Command::PreviewSearch(q.to_string()));
     bind!(on_test_radio,url=>Command::TestRadio(url.to_string()));
+    bind!(on_search_filters,duration,year,genre,downloaded=>Command::SearchFilters(duration,year.to_string(),genre.to_string(),downloaded));
     bind!(on_subscribe,url,page=>Command::Subscribe(url.to_string(),page));
     bind!(on_delete_station,id=>Command::DeleteStation(id.to_string()));
     bind!(on_edit_station,id=>Command::EditStation(id.to_string()));
@@ -533,6 +535,7 @@ struct Worker {
     offset: usize,
     query: String,
     search_kind: Option<MediaKind>,
+    search_filters: auvemir_core::database::SearchFilters,
     recommendations_view: bool,
     facet_filter: Option<(MediaKind, String, String)>,
     facet_browse: Option<(MediaKind, String)>,
@@ -1034,6 +1037,7 @@ impl Worker {
             offset: 0,
             query: String::new(),
             search_kind: None,
+            search_filters: Default::default(),
             recommendations_view: false,
             facet_filter: None,
             facet_browse: None,
@@ -1933,6 +1937,33 @@ impl Worker {
                 );
                 self.refresh()?;
             }
+            Command::SearchFilters(duration, year, genre, downloaded) => {
+                let year = if year.trim().is_empty() {
+                    None
+                } else {
+                    let value: u32 = year.trim().parse().context("Enter a four digit year")?;
+                    anyhow::ensure!((1000..=9999).contains(&value), "Enter a four digit year");
+                    Some(value)
+                };
+                let (min, max) = match duration {
+                    1 => (None, Some(600_000)),
+                    2 => (Some(600_000), Some(3_600_000)),
+                    3 => (Some(3_600_000), None),
+                    _ => (None, None),
+                };
+                self.search_filters = auvemir_core::database::SearchFilters {
+                    min_duration_ms: min,
+                    max_duration_ms: max,
+                    year,
+                    genre: (!genre.trim().is_empty()).then(|| genre.trim().to_owned()),
+                    downloaded,
+                };
+                self.page = 9;
+                self.offset = 0;
+                self.collections.clear();
+                self.recommendations_view = false;
+                self.refresh()?;
+            }
             Command::TestRadio(url) => {
                 self.status = "Testing stream response…".into();
                 self.job(async move {
@@ -2498,7 +2529,7 @@ impl Worker {
                 }
                 match result {
                     Err(error) => {
-                        self.status = format!("Could not read embedded chapters: {error}");
+                        self.status = format!("Could not read chapters: {error}");
                     }
                     Ok(chapters) => {
                         let duration = self.duration();
@@ -2521,10 +2552,10 @@ impl Worker {
                         self.chapter_positions = positions;
                         self.chapter_media_id = (!self.chapter_positions.is_empty()).then_some(id);
                         self.status = if self.chapter_positions.is_empty() {
-                            "No playable embedded chapters were found.".into()
+                            "No playable chapters were found.".into()
                         } else {
                             format!(
-                                "{} embedded chapters. Choose one to jump to it.",
+                                "{} chapters. Choose one to jump to it.",
                                 self.chapter_positions.len()
                             )
                         };
@@ -3961,6 +3992,37 @@ impl Worker {
                     .current
                     .clone()
                     .context("Play a local M4B audiobook first")?;
+                if m.kind == MediaKind::Podcast {
+                    let original = self
+                        .db
+                        .get(&m.id)?
+                        .context("Episode is no longer available")?;
+                    let feed = self
+                        .db
+                        .subscriptions()?
+                        .into_iter()
+                        .find(|(url, _, kind)| {
+                            *kind == MediaKind::Podcast && stable_id("feed", url) == m.group_id
+                        })
+                        .map(|(url, _, _)| url)
+                        .context("Podcast subscription was not found")?;
+                    self.chapter_request_generation =
+                        self.chapter_request_generation.wrapping_add(1);
+                    let request = self.chapter_request_generation;
+                    self.chapter_media_id = None;
+                    self.chapter_positions.clear();
+                    self.collections.clear();
+                    self.status = "Loading podcast chapters…".into();
+                    let providers = self.providers()?;
+                    self.job(async move {
+                        let result = providers
+                            .podcast_chapters(&feed, &original.location)
+                            .await
+                            .map_err(|e| e.to_string());
+                        Ok(Command::EmbeddedChapters(m.id, request, result))
+                    });
+                    return Ok(());
+                }
                 anyhow::ensure!(
                     m.kind == MediaKind::Audiobook
                         && !m.is_remote()
@@ -4816,9 +4878,13 @@ impl Worker {
             vec![]
         } else if self.page == 9 && self.recommendations_view {
             self.db.recommendations(self.offset)?
-        } else if self.page == 9 && !self.query.trim().is_empty() {
-            self.db
-                .search_ranked(self.search_kind, &self.query, self.offset)?
+        } else if self.page == 9 {
+            self.db.search_filtered(
+                self.search_kind,
+                &self.query,
+                self.offset,
+                &self.search_filters,
+            )?
         } else if let Some((kind, field, value)) = &self.facet_filter {
             self.db.facet_items(*kind, field, value, self.offset)?
         } else {
@@ -5183,15 +5249,16 @@ impl Worker {
             .map(|m| m.id.clone())
             .unwrap_or_default();
         let has_embedded_chapters = self.current.as_ref().is_some_and(|m| {
-            m.kind == MediaKind::Audiobook
-                && !m.is_remote()
-                && Path::new(&m.location)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| {
-                        extension.eq_ignore_ascii_case("m4b")
-                            || extension.eq_ignore_ascii_case("m4a")
-                    })
+            (m.kind == MediaKind::Podcast && !m.group_id.is_empty())
+                || (m.kind == MediaKind::Audiobook
+                    && !m.is_remote()
+                    && Path::new(&m.location)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| {
+                            extension.eq_ignore_ascii_case("m4b")
+                                || extension.eq_ignore_ascii_case("m4a")
+                        }))
         });
         let position = self.position();
         let duration = self.duration();

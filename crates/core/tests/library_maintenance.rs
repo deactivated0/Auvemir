@@ -82,3 +82,57 @@ fn completion_narrator_lyrics_and_fuzzy_search_persist() {
     db.remember_search("odyssey").unwrap();
     assert_eq!(db.search_history().unwrap().len(), 1);
 }
+
+#[test]
+fn search_filters_apply_before_pagination() {
+    use auvemir_core::database::SearchFilters;
+    let mut db = Store::memory().unwrap();
+    let mut a = Media::new(MediaKind::LocalMusic, "local", "/a", "Night music");
+    let mut b = Media::new(MediaKind::LocalMusic, "local", "/b", "Night music");
+    a.duration_ms = 120_000;
+    b.duration_ms = 900_000;
+    db.upsert(&[a.clone(), b.clone()]).unwrap();
+    db.save_facets(&[
+        (
+            a.id.clone(),
+            Facets {
+                genre: "Jazz".into(),
+                year: Some(1990),
+                ..Default::default()
+            },
+        ),
+        (
+            b.id.clone(),
+            Facets {
+                genre: "Rock".into(),
+                year: Some(2000),
+                ..Default::default()
+            },
+        ),
+    ])
+    .unwrap();
+    let filters = SearchFilters {
+        year: Some(1990),
+        genre: Some("jazz".into()),
+        max_duration_ms: Some(600_000),
+        ..Default::default()
+    };
+    assert_eq!(
+        db.search_filtered(None, "Night", 0, &filters).unwrap(),
+        vec![a.clone()]
+    );
+    assert_eq!(db.search_filtered(None, "", 0, &filters).unwrap(), vec![a]);
+    assert!(
+        db.search_filtered(
+            None,
+            "Night",
+            0,
+            &SearchFilters {
+                downloaded: true,
+                ..Default::default()
+            }
+        )
+        .unwrap()
+        .is_empty()
+    );
+}

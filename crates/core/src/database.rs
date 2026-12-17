@@ -3,6 +3,29 @@ use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{collections::HashSet, path::Path, time::Duration};
 
+#[derive(Debug, Clone, Default)]
+pub struct SearchFilters {
+    pub min_duration_ms: Option<u64>,
+    pub max_duration_ms: Option<u64>,
+    pub year: Option<u32>,
+    pub genre: Option<String>,
+    pub downloaded: bool,
+}
+impl SearchFilters {
+    fn active(&self) -> bool {
+        self.min_duration_ms.is_some()
+            || self.max_duration_ms.is_some()
+            || self.year.is_some()
+            || self.genre.is_some()
+            || self.downloaded
+    }
+}
+const SEARCH_FILTER: &str = " AND (?4 IS NULL OR m.duration_ms>=?4)
+ AND (?5 IS NULL OR m.duration_ms<=?5)
+ AND (?6 IS NULL OR EXISTS(SELECT 1 FROM media_facets f WHERE f.media_id=m.id AND f.year=?6))
+ AND (?7 IS NULL OR EXISTS(SELECT 1 FROM media_facets f WHERE f.media_id=m.id AND f.genre=?7 COLLATE NOCASE))
+ AND (?8=0 OR EXISTS(SELECT 1 FROM downloads d WHERE d.media_id=m.id)) ";
+
 pub struct Store {
     pub(crate) conn: Connection,
 }
@@ -193,6 +216,15 @@ impl Store {
         search: &str,
         offset: usize,
     ) -> Result<Vec<Media>> {
+        self.search_filtered(kind, search, offset, &SearchFilters::default())
+    }
+    pub fn search_filtered(
+        &self,
+        kind: Option<MediaKind>,
+        search: &str,
+        offset: usize,
+        filters: &SearchFilters,
+    ) -> Result<Vec<Media>> {
         let terms = search.split_whitespace().collect::<Vec<_>>();
         if terms.is_empty()
             || terms.len() > 16
@@ -200,20 +232,49 @@ impl Store {
                 .iter()
                 .any(|term| !term.chars().all(char::is_alphanumeric))
         {
-            return self.media_sorted(kind, search, offset, false, MediaSort::Title);
+            if !filters.active() {
+                return self.media_sorted(kind, search, offset, false, MediaSort::Title);
+            }
+            let sql = format!(
+                "SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media m WHERE (?2 IS NULL OR m.kind=?2) AND (?1='' OR instr(lower(m.title),lower(?1))>0 OR instr(lower(m.artist),lower(?1))>0 OR instr(lower(m.album),lower(?1))>0) {SEARCH_FILTER} ORDER BY m.title COLLATE NOCASE,m.id LIMIT 100 OFFSET ?3"
+            );
+            let mut q = self.conn.prepare(&sql)?;
+            return Ok(q
+                .query_map(
+                    params![
+                        search,
+                        kind.map(|k| k.as_str()),
+                        sql_int(offset as u64)?,
+                        filters.min_duration_ms.map(sql_int).transpose()?,
+                        filters.max_duration_ms.map(sql_int).transpose()?,
+                        filters.year,
+                        filters.genre,
+                        filters.downloaded
+                    ],
+                    decode_media,
+                )?
+                .collect::<rusqlite::Result<_>>()?);
         }
         let mut expression = terms
             .iter()
             .map(|term| format!("\"{term}\"*"))
             .collect::<Vec<_>>()
             .join(" AND ");
-        let mut q = self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media_search JOIN media m ON m.rowid=media_search.rowid WHERE media_search MATCH ?1 AND (?2 IS NULL OR m.kind=?2) ORDER BY bm25(media_search,6.0,3.0,2.0,1.0,1.0,1.0,2.0,0.5),m.id LIMIT 100 OFFSET ?3")?;
+        let sql = format!(
+            "SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media_search JOIN media m ON m.rowid=media_search.rowid WHERE media_search MATCH ?1 AND (?2 IS NULL OR m.kind=?2) {SEARCH_FILTER} ORDER BY bm25(media_search,6.0,3.0,2.0,1.0,1.0,1.0,2.0,0.5),m.id LIMIT 100 OFFSET ?3"
+        );
+        let mut q = self.conn.prepare(&sql)?;
         let exact = q
             .query_map(
                 params![
                     expression,
                     kind.map(|k| k.as_str()),
-                    sql_int(offset as u64)?
+                    sql_int(offset as u64)?,
+                    filters.min_duration_ms.map(sql_int).transpose()?,
+                    filters.max_duration_ms.map(sql_int).transpose()?,
+                    filters.year,
+                    filters.genre,
+                    filters.downloaded
                 ],
                 decode_media,
             )?
@@ -252,11 +313,21 @@ impl Store {
             groups.push(format!("({})", alternatives.join(" OR ")));
         }
         expression = groups.join(" AND ");
-        let mut q = self.conn.prepare_cached("SELECT m.id,m.kind,m.title,m.artist,m.album,m.location,m.duration_ms,m.artwork,m.favorite,m.provider,m.group_id,m.track_number FROM media_search JOIN media m ON m.rowid=media_search.rowid WHERE media_search MATCH ?1 AND (?2 IS NULL OR m.kind=?2) ORDER BY bm25(media_search,6.0,3.0,2.0,1.0,1.0,1.0,2.0,0.5),m.id LIMIT 100")?;
-        Ok(
-            q.query_map(params![expression, kind.map(|k| k.as_str())], decode_media)?
-                .collect::<rusqlite::Result<_>>()?,
-        )
+        let mut q = self.conn.prepare(&sql)?;
+        Ok(q.query_map(
+            params![
+                expression,
+                kind.map(|k| k.as_str()),
+                0i64,
+                filters.min_duration_ms.map(sql_int).transpose()?,
+                filters.max_duration_ms.map(sql_int).transpose()?,
+                filters.year,
+                filters.genre,
+                filters.downloaded
+            ],
+            decode_media,
+        )?
+        .collect::<rusqlite::Result<_>>()?)
     }
     pub fn media(
         &self,

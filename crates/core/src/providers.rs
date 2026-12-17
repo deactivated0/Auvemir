@@ -211,6 +211,17 @@ impl Providers {
         let bytes = text_limited(&self.client, url, 4 * 1024 * 1024).await?;
         parse_feed(&bytes, url, kind)
     }
+    pub async fn podcast_chapters(
+        &self,
+        feed: &str,
+        enclosure: &str,
+    ) -> Result<Vec<crate::library::EmbeddedChapter>> {
+        let bytes = text_limited(&self.client, feed, 4 * 1024 * 1024).await?;
+        let url = podcast_chapter_url(&bytes, feed, enclosure)?
+            .ok_or_else(|| anyhow::anyhow!("This episode does not publish a chapters URL"))?;
+        let bytes = text_limited(&self.client, &url, 1024 * 1024).await?;
+        parse_podcast_chapters(&bytes)
+    }
     pub async fn podcasts(&self, search: &str) -> Result<Vec<CatalogBook>> {
         let term = if search.trim().is_empty() {
             "podcast"
@@ -578,6 +589,102 @@ pub fn import_opml(text: &str) -> Result<Vec<String>> {
     urls.sort();
     urls.dedup();
     Ok(urls)
+}
+
+/// Find the chapter resource belonging to the selected enclosure in RSS or Atom.
+pub fn podcast_chapter_url(bytes: &[u8], feed: &str, enclosure: &str) -> Result<Option<String>> {
+    use quick_xml::events::Event;
+    let base = url::Url::parse(feed)?;
+    let wanted = url::Url::parse(enclosure)?;
+    let mut reader = quick_xml::Reader::from_reader(bytes);
+    let mut in_entry = false;
+    let mut audio = None;
+    let mut chapters = None;
+    loop {
+        let event = reader.read_event()?;
+        match event {
+            Event::Start(ref e) if matches!(e.local_name().as_ref(), "item" | "entry") => {
+                in_entry = true;
+                audio = None;
+                chapters = None;
+            }
+            Event::Start(ref e) | Event::Empty(ref e) if in_entry => {
+                let name = e.local_name();
+                let mut url = None;
+                let mut href = None;
+                let mut rel = None;
+                for attr in e.attributes() {
+                    let attr = attr?;
+                    let value = attr
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)?
+                        .into_owned();
+                    match attr.key.as_ref() {
+                        "url" => url = Some(value),
+                        "href" => href = Some(value),
+                        "rel" => rel = Some(value),
+                        _ => {}
+                    }
+                }
+                if name.as_ref() == "enclosure" {
+                    audio = url.and_then(|u| base.join(&u).ok());
+                } else if name.as_ref() == "link" && rel.as_deref() == Some("enclosure") {
+                    audio = href.and_then(|u| base.join(&u).ok());
+                } else if name.as_ref() == "chapters" {
+                    chapters = url.and_then(|u| base.join(&u).ok());
+                }
+            }
+            Event::End(ref e)
+                if in_entry && matches!(e.local_name().as_ref(), "item" | "entry") =>
+            {
+                if audio.as_ref() == Some(&wanted)
+                    && let Some(url) = chapters
+                {
+                    validate_url(url.as_str(), false)?;
+                    return Ok(Some(url.to_string()));
+                }
+                in_entry = false;
+                audio = None;
+                chapters = None;
+            }
+            Event::Eof => return Ok(None),
+            _ => {}
+        }
+    }
+}
+pub fn parse_podcast_chapters(bytes: &[u8]) -> Result<Vec<crate::library::EmbeddedChapter>> {
+    anyhow::ensure!(bytes.len() <= 1024 * 1024, "Chapter file exceeds 1 MiB");
+    let data: serde_json::Value = serde_json::from_slice(bytes)?;
+    let entries = data
+        .get("chapters")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| anyhow::anyhow!("Invalid podcast chapter file"))?;
+    let mut chapters = Vec::new();
+    for entry in entries.iter().take(500) {
+        let Some(time) = entry
+            .get("startTime")
+            .and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()))
+        else {
+            continue;
+        };
+        if !time.is_finite() || !(0.0..=604800.0).contains(&time) {
+            continue;
+        }
+        let title = entry
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(256)
+            .collect();
+        chapters.push(crate::library::EmbeddedChapter {
+            title,
+            position_ms: (time * 1000.) as u64,
+        });
+    }
+    chapters.sort_by_key(|c| c.position_ms);
+    chapters.dedup_by_key(|c| c.position_ms);
+    Ok(chapters)
 }
 
 #[cfg(test)]

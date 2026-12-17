@@ -145,6 +145,11 @@ export component MainWindow inherits Window {
     callback library-policy(string,string);
     callback preview-search(string);
     callback test-radio(string);
+    callback search-filters(int,string,string,bool);
+    in-out property <int> filter-duration: 0;
+    in-out property <string> filter-year;
+    in-out property <string> filter-genre;
+    in-out property <bool> filter-downloaded: false;
     property <bool> search-dirty: false;
     Timer { interval: 350ms; running: root.search-dirty && root.page == 9;
         triggered => { root.search-dirty = false; root.preview-search(root.search-query); }
@@ -377,6 +382,15 @@ export component MainWindow inherits Window {
                         Action { text: "Books"; triggered => {root.action("search-kind:books");} }
                         Action { text: "Shows"; triggered => {root.action("search-kind:podcasts");} }
                         Action { text: "Radio"; triggered => {root.action("search-kind:radio");} }
+                    }
+                    if root.page == 9: VerticalLayout { spacing: 6px;
+                        ComboBox { model: ["Any duration", "Under 10 minutes", "10 to 60 minutes", "Over 60 minutes"]; current-index <=> root.filter-duration; }
+                        HorizontalLayout { spacing: 6px;
+                            LineEdit { text <=> root.filter-year; placeholder-text: "Year"; width: 78px; height: 34px; }
+                            LineEdit { text <=> root.filter-genre; placeholder-text: "Genre"; height: 34px; }
+                            Action { text: root.filter-downloaded ? "Downloaded" : "Any source"; selected: root.filter-downloaded; triggered => {root.filter-downloaded = !root.filter-downloaded;} }
+                            Action { text: "Apply"; triggered => {root.search-filters(root.filter-duration,root.filter-year,root.filter-genre,root.filter-downloaded);} }
+                        }
                     }
                     if root.page == 9: HorizontalLayout { spacing: 6px;
                         Action { text: "Artists"; triggered => {root.action("analytics");} }
