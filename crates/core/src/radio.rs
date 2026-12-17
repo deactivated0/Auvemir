@@ -117,8 +117,43 @@ pub async fn resolve_stream(
             );
             bytes.extend_from_slice(&chunk);
         }
-        let candidates = stream_candidates(&String::from_utf8_lossy(&bytes), &base, allow_local)?;
+        let text = String::from_utf8_lossy(&bytes);
+        if text.lines().any(|line| line.trim().starts_with("#EXT-X-")) {
+            return Ok(base);
+        }
+        let candidates = stream_candidates(&text, &base, allow_local)?;
         url = candidates.into_iter().next().unwrap();
     }
     anyhow::bail!("Stream playlist nesting is too deep")
+}
+
+/// Check an explicitly selected stream without starting playback.
+pub async fn test_stream(input: &str) -> Result<String> {
+    let url = crate::network::validate_url(input, true)?;
+    let client = crate::network::client(true)?;
+    let resolved = resolve_stream(&client, url, true).await?;
+    let mut response = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        client
+            .get(resolved.clone())
+            .header("Icy-MetaData", "1")
+            .send(),
+    )
+    .await??
+    .error_for_status()?;
+    let codec = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("unknown content type")
+        .to_owned();
+    let bytes =
+        tokio::time::timeout(std::time::Duration::from_secs(15), response.chunk()).await??;
+    ensure!(
+        bytes.is_some_and(|b| !b.is_empty()),
+        "Stream returned no data"
+    );
+    Ok(format!(
+        "Stream responded successfully ({codec}). Playback decoding has not been verified."
+    ))
 }

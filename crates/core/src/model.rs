@@ -107,7 +107,7 @@ impl Media {
             || self.location.starts_with("auvemir://")
     }
     pub fn seekable(&self) -> bool {
-        self.kind != MediaKind::Radio && !self.is_remote()
+        self.kind != MediaKind::Radio && (!self.is_remote() || self.kind.long_form())
     }
 }
 

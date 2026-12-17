@@ -34,6 +34,7 @@ jobs:
         run: |
           cargo +1.99.0 fmt --check
           node --check web_audio.js
+          node --check sw.js
           npm test
           cargo +1.99.0 fetch --locked
       - name: Build browser package
@@ -41,7 +42,7 @@ jobs:
         run: |
           wasm-pack build --release --target web --out-dir pkg
           mkdir -p ../../dist
-          zip -qr ../../dist/Auvemir-web.zip index.html README.md pkg
+          zip -qr ../../dist/Auvemir-web.zip index.html README.md sw.js pkg
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: auvemir-web

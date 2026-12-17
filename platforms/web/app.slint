@@ -1,4 +1,4 @@
-import { Button, LineEdit, ListView } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit, ListView } from "std-widgets.slint";
 
 export struct WebTrack { index: int, title: string, source: string }
 export component WebWindow inherits Window {
@@ -10,6 +10,7 @@ export component WebWindow inherits Window {
     in property <string> now-title: "Nothing playing";
     in property <string> status;
     in property <bool> playing;
+    in property <bool> persistent;
     in property <float> progress;
     in property <float> duration;
     in-out property <string> address;
@@ -25,6 +26,7 @@ export component WebWindow inherits Window {
     callback seek(float);
     callback volume(float);
     callback clear();
+    callback set-persistence(bool);
     VerticalLayout {
         padding: 18px;
         spacing: 12px;
@@ -33,9 +35,10 @@ export component WebWindow inherits Window {
         HorizontalLayout {
             spacing: 8px;
             Button { text: "Add files"; clicked => {root.pick-files();} }
-            Button { text: "Clear"; clicked => {root.clear();} }
+            Button { text: "Clear queue and saved files"; clicked => {root.clear();} }
             Rectangle {}
         }
+        CheckBox { text: "Save library for offline use"; checked: root.persistent; toggled => {root.set-persistence(self.checked);} }
         HorizontalLayout {
             spacing: 8px;
             LineEdit { text <=> root.address; placeholder-text: "Direct audio URL"; accepted => {root.open-url(root.address);} }

@@ -35,12 +35,13 @@ impl Handle {
     pub fn start(
         runtime: &tokio::runtime::Runtime,
         device: Device,
+        fingerprint: String,
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
         let (cancel, mut cancelled) = tokio::sync::watch::channel(false);
         let task=runtime.spawn(async move{
-            let connection=tokio::select!{_ = cancelled.changed()=>return,result=Session::connect(&device)=>result};
+            let connection=tokio::select!{_ = cancelled.changed()=>return,result=Session::connect(&device, &fingerprint)=>result};
             let mut session=match connection{Ok(s)=>s,Err(e)=>{notify(Event::Error(e.to_string()));return}};
             let mut source=None;let mut generation=0;let mut loaded=false;let mut timer=tokio::time::interval(Duration::from_secs(1));timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop{

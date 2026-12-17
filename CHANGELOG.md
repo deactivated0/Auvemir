@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- Add watched library folders, exclusions, and reviewed duplicate and missing-file cleanup.
+- Add local music gapless transitions and configurable crossfade.
+- Support chained and multichannel Ogg Opus with stereo downmix.
+- Add regional podcast charts, refresh, opt-in automatic downloads, chapter navigation and removal of finished automatic downloads.
+- Index narrator names and lyrics, add bounded fuzzy search, search history and local year, genre, duration and download filters.
+- Add album and genre listening statistics and long-form completion markers.
+- Display ICY radio metadata and support unencrypted HLS through optional FFmpeg.
+- Require an independently verified TLS certificate fingerprint for Cast connections.
+- Refresh the library artwork grid and split shared Slint components.
+- Add opt-in browser offline storage.
+
 ## 0.3.1
 
 - Verify existing managed downloads against their BLAKE3 manifests before reuse.

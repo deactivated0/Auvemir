@@ -17,6 +17,7 @@ extern "C" {
     fn seek_audio(seconds: f32);
     fn volume_audio(volume: f32);
     fn clear_audio();
+    fn set_persistence(enabled: bool);
 }
 
 #[derive(Deserialize)]
@@ -32,6 +33,7 @@ struct Snapshot {
     title: String,
     status: String,
     playing: bool,
+    persistent: bool,
     position: f32,
     duration: f32,
 }
@@ -70,6 +72,7 @@ pub fn start() -> Result<(), JsValue> {
     ui.on_seek(|seconds| seek_audio(seconds));
     ui.on_volume(|volume| volume_audio(volume));
     ui.on_clear(|| clear_audio());
+    ui.on_set_persistence(set_persistence);
     let weak = ui.as_weak();
     ui.on_filter_changed(move || {
         if let Some(ui) = weak.upgrade() {
@@ -100,6 +103,7 @@ pub fn start() -> Result<(), JsValue> {
         ui.set_now_title(snapshot.title.into());
         ui.set_status(snapshot.status.into());
         ui.set_playing(snapshot.playing);
+        ui.set_persistent(snapshot.persistent);
         ui.set_progress(snapshot.position);
         ui.set_duration(snapshot.duration);
     });

@@ -15,6 +15,7 @@ use std::{
 pub struct Facets {
     pub genre: String,
     pub composer: String,
+    pub narrator: String,
     pub year: Option<u32>,
 }
 
@@ -53,9 +54,24 @@ pub fn scan_batched(
     known: &HashMap<String, (u64, u64)>,
     cancel: Arc<AtomicBool>,
     artwork_dir: Option<&Path>,
+    emit: impl FnMut(Scanned) -> Result<()>,
+) -> Result<()> {
+    scan_batched_excluding(root, kind, known, cancel, artwork_dir, &[], emit)
+}
+/// Exclusions are absolute directory or file paths. Directory traversal is pruned.
+pub fn scan_batched_excluding(
+    root: &Path,
+    kind: MediaKind,
+    known: &HashMap<String, (u64, u64)>,
+    cancel: Arc<AtomicBool>,
+    artwork_dir: Option<&Path>,
+    exclusions: &[PathBuf],
     mut emit: impl FnMut(Scanned) -> Result<()>,
 ) -> Result<()> {
     let root = root.canonicalize().context("Cannot open import path")?;
+    if exclusions.iter().any(|excluded| root.starts_with(excluded)) {
+        return Ok(());
+    }
     let mut result = Scanned {
         items: vec![],
         fingerprints: vec![],
@@ -69,6 +85,11 @@ pub fn scan_batched(
             walkdir::WalkDir::new(root)
                 .follow_links(false)
                 .into_iter()
+                .filter_entry(|e| {
+                    !exclusions
+                        .iter()
+                        .any(|excluded| e.path().starts_with(excluded))
+                })
                 .filter(|e| e.as_ref().map_or(true, |e| e.file_type().is_file()))
                 .map(|e| e.map(|e| e.into_path())),
         )
@@ -310,6 +331,11 @@ fn tag_facets(tag: &lofty::tag::Tag) -> Facets {
             .get_string(lofty::tag::ItemKey::Composer)
             .unwrap_or("")
             .to_owned(),
+        // Spoken-word files commonly use the performer field for the narrator.
+        narrator: tag
+            .get_string(lofty::tag::ItemKey::Performer)
+            .unwrap_or("")
+            .to_owned(),
         year,
     }
 }
@@ -487,4 +513,60 @@ pub fn embedded_lyrics(path: &Path) -> Result<Option<String>> {
         })
         .filter(|s| s.len() <= 1024 * 1024)
         .map(str::to_owned))
+}
+
+/// Results are suggestions for review. No file is changed by an audit.
+#[derive(Debug, Default)]
+pub struct LibraryAudit {
+    pub missing: Vec<(String, String)>,
+    pub duplicates: Vec<Vec<(String, String)>>,
+    pub unreadable: usize,
+}
+
+pub fn audit_local_files(files: Vec<(String, String)>, cancel: &AtomicBool) -> LibraryAudit {
+    use std::{collections::BTreeMap, io::Read};
+    let mut result = LibraryAudit::default();
+    let mut by_size: BTreeMap<u64, Vec<(String, String)>> = BTreeMap::new();
+    for (id, path) in files {
+        if cancel.load(Ordering::Relaxed) {
+            return result;
+        }
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => by_size.entry(meta.len()).or_default().push((id, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => result.missing.push((id, path)),
+            _ => result.unreadable += 1,
+        }
+    }
+    for files in by_size.into_values().filter(|files| files.len() > 1) {
+        let mut hashes: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for (id, path) in files {
+            if cancel.load(Ordering::Relaxed) {
+                return result;
+            }
+            let hash = (|| -> std::io::Result<String> {
+                let mut file = std::fs::File::open(&path)?;
+                let mut hasher = blake3::Hasher::new();
+                let mut buf = [0u8; 65536];
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(std::io::ErrorKind::Interrupted.into());
+                    }
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                }
+                Ok(hasher.finalize().to_hex().to_string())
+            })();
+            match hash {
+                Ok(hash) => hashes.entry(hash).or_default().push((id, path)),
+                Err(_) => result.unreadable += 1,
+            }
+        }
+        result
+            .duplicates
+            .extend(hashes.into_values().filter(|group| group.len() > 1));
+    }
+    result
 }

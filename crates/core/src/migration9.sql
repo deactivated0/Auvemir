@@ -1,0 +1,4 @@
+BEGIN IMMEDIATE;
+CREATE TABLE automatic_downloads(media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
+PRAGMA user_version=9;
+COMMIT;

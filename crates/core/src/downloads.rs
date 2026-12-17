@@ -265,6 +265,24 @@ impl Downloader {
     }
 }
 
+/// Remove only a verified file in the application's managed download directory.
+pub async fn remove_automatic_download(dir: &Path, path: &Path, id: &str) -> Result<()> {
+    let expected = dir.join(format!("{}.audio", stable_id("download", id)));
+    anyhow::ensure!(
+        path == expected,
+        "Download path is outside the managed directory"
+    );
+    let parent = dir.canonicalize()?;
+    anyhow::ensure!(
+        path.canonicalize()?.parent() == Some(parent.as_path()),
+        "Download path resolves outside the managed directory"
+    );
+    verify_download(path, id, 2 * 1024 * 1024 * 1024).await?;
+    tokio::fs::remove_file(path).await?;
+    let _ = tokio::fs::remove_file(path.with_extension("manifest.json")).await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

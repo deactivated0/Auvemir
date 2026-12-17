@@ -8,6 +8,7 @@ use rustls::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
@@ -63,7 +64,7 @@ pub fn discover() -> Result<Vec<Device>> {
     daemon.shutdown().ok();
     Ok(devices.into_values().collect())
 }
-pub(crate) fn local(ip: IpAddr) -> bool {
+pub fn local(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => v.is_private() || v.is_link_local(),
         IpAddr::V6(v) => {
@@ -164,7 +165,10 @@ impl Message {
     }
 }
 #[derive(Debug)]
-struct DeviceCertificate;
+struct DeviceCertificate {
+    // None is used only for a TLS probe that sends no application data.
+    fingerprint: Option<[u8; 32]>,
+}
 impl ServerCertVerifier for DeviceCertificate {
     fn verify_server_cert(
         &self,
@@ -175,10 +179,17 @@ impl ServerCertVerifier for DeviceCertificate {
         _: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
         if end.is_empty() {
-            Err(rustls::Error::General("Missing Cast certificate".into()))
-        } else {
-            Ok(ServerCertVerified::assertion())
+            return Err(rustls::Error::General("Missing Cast certificate".into()));
         }
+        if let Some(expected) = self.fingerprint {
+            let actual: [u8; 32] = Sha256::digest(end.as_ref()).into();
+            if actual != expected {
+                return Err(rustls::Error::General(
+                    "Cast certificate fingerprint mismatch".into(),
+                ));
+            }
+        }
+        Ok(ServerCertVerified::assertion())
     }
     fn verify_tls12_signature(
         &self,
@@ -227,30 +238,66 @@ pub struct Status {
     pub playing: bool,
     pub finished: bool,
 }
+pub fn parse_fingerprint(value: &str) -> Result<[u8; 32]> {
+    let hex: String = value
+        .chars()
+        .filter(|c| *c != ':' && !c.is_ascii_whitespace())
+        .collect();
+    ensure!(
+        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Enter a SHA-256 certificate fingerprint"
+    );
+    let mut result = [0u8; 32];
+    for (i, byte) in result.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)?;
+    }
+    Ok(result)
+}
+
+async fn connect_tls(address: SocketAddr, fingerprint: Option<[u8; 32]>) -> Result<Stream> {
+    ensure!(
+        local(address.ip()),
+        "Choose a Cast receiver on your private network"
+    );
+    let tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address)).await??;
+    tcp.set_nodelay(true)?;
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(DeviceCertificate { fingerprint }))
+    .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    Ok(tokio::time::timeout(
+        Duration::from_secs(8),
+        connector.connect(ServerName::IpAddress(address.ip().into()), tcp),
+    )
+    .await??)
+}
+
+/// Observe a certificate without sending Cast commands. The result is untrusted
+/// until independently checked by the user.
+pub async fn certificate_fingerprint(address: SocketAddr) -> Result<String> {
+    let stream = connect_tls(address, None).await?;
+    let cert = stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|certs| certs.first())
+        .context("Missing Cast certificate")?;
+    use std::fmt::Write as _;
+    let mut fingerprint = String::with_capacity(64);
+    for byte in Sha256::digest(cert.as_ref()) {
+        write!(&mut fingerprint, "{byte:02x}")?;
+    }
+    Ok(fingerprint)
+}
+
 impl Session {
-    /// Cast receivers use self-signed certificates. This verifier is confined to the
-    /// explicitly selected private address; it never affects HTTP/server clients.
-    pub async fn connect(device: &Device) -> Result<Self> {
-        ensure!(
-            local(device.address.ip()),
-            "Choose a Cast receiver on your private network"
-        );
-        let tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(device.address))
-            .await??;
-        tcp.set_nodelay(true)?;
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(DeviceCertificate))
-        .with_no_client_auth();
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
-        let stream = tokio::time::timeout(
-            Duration::from_secs(8),
-            connector.connect(ServerName::IpAddress(device.address.ip().into()), tcp),
-        )
-        .await??;
+    /// Require a fingerprint independently verified by the user before sending commands.
+    pub async fn connect(device: &Device, fingerprint: &str) -> Result<Self> {
+        let stream = connect_tls(device.address, Some(parse_fingerprint(fingerprint)?)).await?;
         let mut s = Self {
             stream,
             sender: format!("sender-{:016x}", rand::random::<u64>()),
@@ -632,5 +679,22 @@ mod tests {
             404
         );
         task.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::parse_fingerprint;
+    #[test]
+    fn accepts_only_complete_sha256_fingerprints() {
+        let plain = "ab".repeat(32);
+        let colon = vec!["AB"; 32].join(":");
+        assert_eq!(
+            parse_fingerprint(&plain).unwrap(),
+            parse_fingerprint(&colon).unwrap()
+        );
+        assert!(parse_fingerprint("").is_err());
+        assert!(parse_fingerprint(&"zz".repeat(32)).is_err());
+        assert!(parse_fingerprint(&"é".repeat(32)).is_err());
     }
 }
