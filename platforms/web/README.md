@@ -3,6 +3,9 @@
 The browser target uses Slint and WebAssembly for its interface and the browser's
 audio element for decoding and playback. It supports local file selection,
 direct audio URLs, queue navigation, search, and seeking when the source permits it.
+Radio Browser station search and Apple podcast directory search are available
+on demand. Podcast feeds and streams must allow browser access. Search and
+feed failures are displayed in the player status.
 
 Build with `wasm-pack build --release --target web --out-dir pkg` from this
 directory, then serve the directory over HTTP or HTTPS. Use HTTPS for deployment.

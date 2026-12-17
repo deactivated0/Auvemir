@@ -16,7 +16,7 @@ jobs:
       - run: cargo +1.99.0 install cargo-audit --locked
       - run: cargo +1.99.0 audit --deny warnings
       - name: Audit browser dependencies
+        if: ${{ !cancelled() }}
         working-directory: platforms/web
         run: |
-          cargo +1.99.0 generate-lockfile
           cargo +1.99.0 audit --deny warnings

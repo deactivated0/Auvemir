@@ -1,4 +1,4 @@
-import { Button, CheckBox, LineEdit, ListView } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit, ListView, ComboBox } from "std-widgets.slint";
 
 export struct WebTrack { index: int, title: string, source: string }
 export component WebWindow inherits Window {
@@ -15,6 +15,11 @@ export component WebWindow inherits Window {
     in property <float> duration;
     in-out property <string> address;
     in-out property <string> query;
+    in-out property <int> mode: 0;
+    in-out property <string> country: "us";
+    callback discover(int, string, string);
+    callback change-mode();
+    changed mode => { root.change-mode(); }
     callback filter-changed();
     changed query => { root.filter-changed(); }
     callback pick-files();
@@ -44,7 +49,14 @@ export component WebWindow inherits Window {
             LineEdit { text <=> root.address; placeholder-text: "Direct audio URL"; accepted => {root.open-url(root.address);} }
             Button { text: "Add URL"; clicked => {root.open-url(root.address);} }
         }
-        LineEdit { text <=> root.query; placeholder-text: "Search this queue"; }
+        ComboBox { model: ["Library", "Radio discovery", "Podcast discovery"]; current-index <=> root.mode; }
+        if root.mode == 0: LineEdit { text <=> root.query; placeholder-text: "Search this queue"; }
+        if root.mode != 0: HorizontalLayout {
+            spacing: 6px;
+            LineEdit { text <=> root.query; placeholder-text: "Name or genre"; accepted => {root.discover(root.mode,root.query,root.country);} }
+            LineEdit { text <=> root.country; placeholder-text: "Country"; width: 70px; }
+            Button { text: "Search"; clicked => {root.discover(root.mode,root.query,root.country);} }
+        }
         ListView {
             vertical-stretch: 1;
             for track in root.tracks: Rectangle {

@@ -2,6 +2,8 @@
 const audio = new Audio();
 audio.preload = "metadata";
 let tracks = [];
+let discovery = [];
+let discoveryGeneration = 0;
 let current = -1;
 let persistent = false;
 let database = null;
@@ -106,6 +108,7 @@ document.body.appendChild(picker);
 function publish() {
     listener(JSON.stringify({
         tracks: tracks.map((track, index) => ({ index, title: track.title, source: track.source })),
+        results: discovery.map((item, index) => ({ index, title: item.title, source: item.source })),
         title: tracks[current]?.title ?? "Nothing playing",
         status,
         playing: !audio.paused && !audio.ended,
@@ -215,3 +218,102 @@ for (const event of ["timeupdate", "play", "pause", "loadedmetadata", "durationc
 audio.addEventListener("error", () => {
     if (current >= 0) { status = "The browser could not play this audio source."; publish(); }
 });
+
+// Discovery uses public endpoints only after an explicit search.
+function audioUrl(value) {
+    try {
+        const url = new URL(value);
+        return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+    } catch { return null; }
+}
+async function fetchLimited(url, kind) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(20000), credentials: "omit" });
+    if (!response.ok) throw new Error("Directory returned HTTP " + response.status);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Directory response is unavailable");
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 4 * 1024 * 1024) { await reader.cancel(); throw new Error("Directory response is too large"); }
+        chunks.push(value);
+    }
+    const body = await new Blob(chunks).text();
+    return kind === "json" ? JSON.parse(body) : body;
+}
+export function clear_discovery() {
+    discoveryGeneration++;
+    discovery = [];
+    publish();
+}
+export async function discover(kind, query, country) {
+    const generation = ++discoveryGeneration;
+    discovery = [];
+    status = "Searching public directory…";
+    publish();
+    try {
+        const region = country.trim().toLowerCase() || "us";
+        if (!/^[a-z]{2}$/.test(region)) throw new Error("Enter a two letter country code");
+        let rows;
+        if (kind === 1) {
+            const url = new URL("https://de1.api.radio-browser.info/json/stations/search");
+            url.search = new URLSearchParams({ name: query.trim(), countrycode: region.toUpperCase(),
+                order: query.trim() ? "votes" : "clicktrend", reverse: "true", hidebroken: "true", limit: "100" });
+            const data = await fetchLimited(url, "json");
+            rows = (Array.isArray(data) ? data : []).filter(item => audioUrl(item.url_resolved))
+                .map(item => ({ title: item.name || "Radio station", source: [item.country, item.tags].filter(Boolean).join(" · "),
+                    url: audioUrl(item.url_resolved), kind: "audio" }));
+        } else if (kind === 2) {
+            if (!query.trim()) throw new Error("Enter a podcast name or genre");
+            const url = new URL("https://itunes.apple.com/search");
+            url.search = new URLSearchParams({ term: query.trim(), country: region, entity: "podcast", limit: "50" });
+            const data = await fetchLimited(url, "json");
+            rows = (data.results ?? []).filter(item => audioUrl(item.feedUrl))
+                .map(item => ({ title: item.collectionName || item.trackName || "Podcast",
+                    source: [item.artistName, item.primaryGenreName].filter(Boolean).join(" · "),
+                    url: audioUrl(item.feedUrl), kind: "feed" }));
+        } else throw new Error("Unknown directory");
+        if (generation !== discoveryGeneration) return;
+        discovery = rows;
+        status = rows.length + " results. Select a result to open it.";
+    } catch (error) {
+        if (generation !== discoveryGeneration) return;
+        status = "Discovery failed: " + error.message + ". The directory may restrict browser access.";
+    }
+    publish();
+}
+export async function open_result(index) {
+    const item = discovery[index];
+    if (!item) return;
+    if (item.kind === "feed") {
+        const generation = ++discoveryGeneration;
+        status = "Loading podcast episodes…";
+        publish();
+        try {
+            const xml = await fetchLimited(item.url, "text");
+            if (/<!DOCTYPE/i.test(xml)) throw new Error("Unsupported feed declaration");
+            const doc = new DOMParser().parseFromString(xml, "application/xml");
+            if (doc.querySelector("parsererror")) throw new Error("Invalid podcast feed");
+            const entries = Array.from(doc.querySelectorAll("item, entry")).slice(0, 200);
+            const episodes = entries.flatMap(entry => {
+                const enclosure = entry.querySelector("enclosure, link[rel='enclosure']");
+                const url = audioUrl(enclosure?.getAttribute("url") || enclosure?.getAttribute("href"));
+                return url ? [{ title: entry.querySelector("title")?.textContent || "Episode",
+                    source: item.title, url, kind: "audio" }] : [];
+            });
+            if (generation !== discoveryGeneration) return;
+            discovery = episodes;
+            status = episodes.length + " episodes. Select one to play.";
+        } catch (error) {
+            if (generation !== discoveryGeneration) return;
+            status = "Feed could not be opened: " + error.message + ". The publisher may block browser access.";
+        }
+        publish();
+    } else {
+        tracks.push({ id: makeId(), title: item.title, source: item.source, url: item.url, object: false });
+        if (persistent) void saveTracks().catch(() => {});
+        play_index(tracks.length - 1);
+    }
+}

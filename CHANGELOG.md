@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- Add radio filters for country, language, genre, codec, bitrate and sorting.
+- Add explicit Subsonic bookmark import and replacement.
+- Add cancellable silence analysis and skipping for local podcasts and audiobooks.
+- Add browser radio and podcast discovery where directory and feed policies permit access.
+- Audit the locked browser dependencies even if the workspace audit reports warnings.
+- Generate new platform packages and screenshots through the release workflow.
+
+
 ## 0.5.0
 
 - Add public YouTube Music catalog search for songs, albums, artists and playlists, with regional charts, discovery, new releases and genre browsing.

@@ -2,6 +2,13 @@ name: Mobile packages
 on:
   workflow_dispatch:
   workflow_call:
+    secrets:
+      AUVEMIR_ANDROID_KEYSTORE_BASE64:
+        required: false
+      AUVEMIR_ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      AUVEMIR_ANDROID_KEY_ALIAS:
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -41,7 +48,21 @@ jobs:
           javac --release 8 -d target/android-host-tests platforms/android/java/org/auvemir/app/FocusState.java platforms/android/tests/FocusStateTest.java
           java -cp target/android-host-tests org.auvemir.app.FocusStateTest
       - name: Shared application and native host
-        run: python3 packaging/build_android.py --arch '${{ matrix.arch }}'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AUVEMIR_ANDROID_KEYSTORE_BASE64 }}
+          AUVEMIR_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.AUVEMIR_ANDROID_KEYSTORE_PASSWORD }}
+          AUVEMIR_ANDROID_KEY_ALIAS: ${{ secrets.AUVEMIR_ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          export AUVEMIR_ANDROID_KEY_ALIAS="${AUVEMIR_ANDROID_KEY_ALIAS:-auvemir}"
+          if [[ -n "$KEYSTORE_BASE64" || -n "$AUVEMIR_ANDROID_KEYSTORE_PASSWORD" ]]; then
+            [[ -n "$KEYSTORE_BASE64" && -n "$AUVEMIR_ANDROID_KEYSTORE_PASSWORD" ]]
+            umask 077
+            export AUVEMIR_ANDROID_KEYSTORE="$RUNNER_TEMP/auvemir-release.keystore"
+            trap 'rm -f "$AUVEMIR_ANDROID_KEYSTORE"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$AUVEMIR_ANDROID_KEYSTORE"
+          fi
+          python3 packaging/build_android.py --arch '${{ matrix.arch }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: auvemir-android-${{ matrix.arch }}

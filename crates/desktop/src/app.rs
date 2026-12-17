@@ -55,6 +55,7 @@ enum Command {
     Search(String, i32),
     PreviewSearch(String),
     TestRadio(String),
+    RadioFilters(String, String, String, String, String, String, i32),
     SearchFilters(i32, String, String, bool),
     Subscribe(String, i32),
     SaveStation(Station),
@@ -74,6 +75,12 @@ enum Command {
     OpenPlaylist(String),
     Collection(String),
     Bookmark(String),
+    SilenceAnalyzed(
+        u64,
+        String,
+        std::result::Result<Vec<crate::silence::Range>, String>,
+    ),
+    ServerBookmark(String, std::result::Result<Option<(u64, String)>, String>),
     Sleep(String),
     Files(String, String),
     Configure(String, String, String, String, String),
@@ -378,6 +385,7 @@ pub fn run() -> Result<()> {
     bind!(on_remote_search,q,page=>Command::Search(q.to_string(),page));
     bind!(on_preview_search,q=>Command::PreviewSearch(q.to_string()));
     bind!(on_test_radio,url=>Command::TestRadio(url.to_string()));
+    bind!(on_radio_filters,name,country,tag,language,codec,bitrate,order=>Command::RadioFilters(name.to_string(),country.to_string(),tag.to_string(),language.to_string(),codec.to_string(),bitrate.to_string(),order));
     bind!(on_search_filters,duration,year,genre,downloaded=>Command::SearchFilters(duration,year.to_string(),genre.to_string(),downloaded));
     bind!(on_subscribe,url,page=>Command::Subscribe(url.to_string(),page));
     bind!(on_delete_station,id=>Command::DeleteStation(id.to_string()));
@@ -560,6 +568,11 @@ struct Worker {
     metadata_results: Vec<auvemir_core::metadata::Candidate>,
     reference_searches: Vec<auvemir_core::metadata::ReferenceSong>,
     generation: u64,
+    silence_generation: u64,
+    silence_cancel: Option<Arc<AtomicBool>>,
+    silence_media: Option<String>,
+    silence_ranges: Vec<crate::silence::Range>,
+    silence_last: Option<u64>,
     radio_retry_id: Option<String>,
     radio_retries: u8,
     scan_cancel: Arc<AtomicBool>,
@@ -1078,6 +1091,11 @@ impl Worker {
             metadata_results: Vec::new(),
             reference_searches: Vec::new(),
             generation: 0,
+            silence_generation: 0,
+            silence_cancel: None,
+            silence_media: None,
+            silence_ranges: Vec::new(),
+            silence_last: None,
             radio_retry_id: None,
             radio_retries: 0,
             scan_cancel: Arc::new(AtomicBool::new(false)),
@@ -2001,6 +2019,41 @@ impl Worker {
                 self.recommendations_view = false;
                 self.refresh()?;
             }
+            Command::RadioFilters(name, country, tag, language, codec, bitrate, order) => {
+                use auvemir_core::providers::{RadioFilters, RadioOrder};
+                let min_bitrate = if bitrate.trim().is_empty() {
+                    0
+                } else {
+                    bitrate
+                        .trim()
+                        .parse::<u32>()
+                        .context("Enter a bitrate in kbps")?
+                };
+                anyhow::ensure!(min_bitrate <= 10000, "Bitrate must be at most 10000 kbps");
+                let order = match order {
+                    1 => RadioOrder::Trending,
+                    2 => RadioOrder::Clicks,
+                    3 => RadioOrder::Bitrate,
+                    4 => RadioOrder::Name,
+                    _ => RadioOrder::Votes,
+                };
+                let filters = RadioFilters {
+                    name,
+                    country,
+                    tag,
+                    language,
+                    codec,
+                    min_bitrate,
+                    order,
+                };
+                let p = self.providers()?;
+                self.page = 5;
+                self.collections.clear();
+                self.status = "Searching radio stations with filters…".into();
+                self.view_job(
+                    async move { Ok(Command::Stations(p.radio_filtered(&filters).await?)) },
+                );
+            }
             Command::TestRadio(url) => {
                 self.status = "Testing stream response…".into();
                 self.job(async move {
@@ -2206,6 +2259,7 @@ impl Worker {
                 self.refresh()?;
             }
             Command::Seek(f) => {
+                self.silence_last = None;
                 if let Some(m) = &self.current {
                     if !m.seekable() {
                         bail!("This source does not support seeking");
@@ -2559,6 +2613,43 @@ impl Worker {
                     self.begin_play(Some(*position))?;
                 }
             }
+            Command::SilenceAnalyzed(generation, id, result) => {
+                if generation == self.silence_generation
+                    && self.silence_media.as_deref() == Some(&id)
+                {
+                    self.silence_cancel = None;
+                    match result {
+                        Ok(ranges) => {
+                            self.status = format!("Silence skip ready: {} passages.", ranges.len());
+                            self.silence_ranges = ranges;
+                        }
+                        Err(error) => {
+                            self.silence_media = None;
+                            self.status = error;
+                        }
+                    }
+                }
+            }
+            Command::ServerBookmark(id, result) => match result {
+                Ok(Some((position, name))) => {
+                    let name = if name.trim().is_empty() {
+                        "Server bookmark"
+                    } else {
+                        &name
+                    };
+                    if !self
+                        .db
+                        .bookmarks(&id)?
+                        .iter()
+                        .any(|b| b.position_ms == position && b.name == name)
+                    {
+                        self.db.bookmark(&id, position, name)?;
+                    }
+                    self.status = "Server bookmark imported.".into();
+                }
+                Ok(None) => self.status = "No server bookmark exists for this track.".into(),
+                Err(error) => self.status = error,
+            },
             Command::Bookmark(name) => {
                 let m = self
                     .current
@@ -3426,6 +3517,109 @@ impl Worker {
     }
 
     fn action(&mut self, a: &str) -> Result<()> {
+        if a == "silence-skip" {
+            if self.silence_media.is_some() {
+                if let Some(cancel) = self.silence_cancel.take() {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                self.silence_generation = self.silence_generation.wrapping_add(1);
+                self.silence_media = None;
+                self.silence_ranges.clear();
+                self.silence_last = None;
+                self.status = "Silence skip stopped.".into();
+                return Ok(());
+            }
+            let media = self
+                .current
+                .clone()
+                .context("Play a podcast or audiobook first")?;
+            anyhow::ensure!(
+                media.kind.long_form() && self.cast.is_none(),
+                "Silence skip requires local podcast or audiobook playback"
+            );
+            let path = self
+                .db
+                .download_path(&media.id)?
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(&media.location));
+            anyhow::ensure!(
+                path.is_file(),
+                "Download this audio before analyzing silence"
+            );
+            self.silence_generation = self.silence_generation.wrapping_add(1);
+            let generation = self.silence_generation;
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.silence_cancel = Some(cancel.clone());
+            self.silence_media = Some(media.id.clone());
+            self.silence_ranges.clear();
+            self.silence_last = None;
+            self.status = "Analyzing local audio for silence…".into();
+            self.job(async move {
+                let result = tokio::task::spawn_blocking(move || {
+                    use rodio::Source;
+                    let decoder = audio::decode_file(&path)?;
+                    let rate = decoder.sample_rate().get();
+                    let channels = decoder.channels().get();
+                    crate::silence::analyze(decoder, rate, channels, &cancel)
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e: anyhow::Error| e.to_string()));
+                Ok(Command::SilenceAnalyzed(generation, media.id, result))
+            });
+            return Ok(());
+        }
+        if a == "server-bookmark-pull" || a == "server-bookmark-push" {
+            let media = self
+                .current
+                .clone()
+                .context("Play a Subsonic track first")?;
+            let server_id = media
+                .provider
+                .strip_prefix("server:")
+                .context("Play a Subsonic track first")?;
+            let server = self
+                .servers
+                .iter()
+                .find(|s| s.id == server_id && s.protocol == "subsonic")
+                .cloned()
+                .context("Subsonic server not found")?;
+            let secret = crate::credentials::load(&server.id)?;
+            let media = self.db.get(&media.id)?.unwrap_or(media);
+            let id = media.id.clone();
+            let push = a == "server-bookmark-push";
+            let position = self.position();
+            let name = format_time(position);
+            self.status = if push {
+                "Replacing the server bookmark.".into()
+            } else {
+                "Reading the server bookmark.".into()
+            };
+            self.job(async move {
+                let result = if push {
+                    server
+                        .write_song_bookmark(&secret, &media, position, &name)
+                        .await
+                        .map(|_| None)
+                        .map_err(|e| e.to_string())
+                } else {
+                    server
+                        .read_song_bookmark(&secret, &media)
+                        .await
+                        .map_err(|e| e.to_string())
+                };
+                if push {
+                    Ok(Command::Notice(match result {
+                        Ok(_) => "Server bookmark replaced.".into(),
+                        Err(error) => error,
+                    }))
+                } else {
+                    Ok(Command::ServerBookmark(id, result))
+                }
+            });
+            return Ok(());
+        }
+
         if a == "playlist-sync-list" {
             self.playlist_filter.context("Open a playlist first")?;
             self.view.clear();
@@ -4619,6 +4813,15 @@ impl Worker {
             .current()
             .cloned()
             .context("Choose a track from your library first")?;
+        if self.silence_media.as_deref().is_some_and(|id| id != m.id) {
+            if let Some(cancel) = self.silence_cancel.take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            self.silence_generation = self.silence_generation.wrapping_add(1);
+            self.silence_media = None;
+            self.silence_ranges.clear();
+            self.silence_last = None;
+        }
         if self.radio_retry_id.as_deref() != Some(m.id.as_str()) {
             self.radio_retry_id = None;
             self.radio_retries = 0;
@@ -4872,6 +5075,29 @@ impl Worker {
     }
     fn tick(&mut self) -> Result<()> {
         self.promote_gapless()?;
+        if self.cast.is_none()
+            && self.audio.playing()
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|m| self.silence_media.as_deref() == Some(m.id.as_str()))
+        {
+            let position = self.position();
+            if let Some(end) = self
+                .silence_ranges
+                .iter()
+                .find(|(start, end)| {
+                    position >= *start && position < *end && self.silence_last != Some(*end)
+                })
+                .map(|(_, end)| *end)
+            {
+                self.silence_last = Some(end);
+                if let Err(error) = self.seek_to(end) {
+                    self.status = format!("Silence skip failed: {error}");
+                }
+            }
+        }
+
         let title = self.audio.radio_title();
         if title != self.last_radio_title {
             self.last_radio_title = title;
@@ -5502,6 +5728,9 @@ impl Worker {
                     false,
                 )
             });
+        let silence_active = self.silence_media.is_some();
+        let can_silence =
+            self.current.as_ref().is_some_and(|m| m.kind.long_form()) && self.cast.is_none();
         let has_current = self.current.is_some();
         let current_id = self
             .current
@@ -5606,6 +5835,8 @@ impl Worker {
             u.set_now_title(title.into());
             u.set_now_artist(artist.into());
             u.set_current_favorite(favorite);
+            u.set_silence_active(silence_active);
+            u.set_can_silence(can_silence);
             u.set_can_seek(can_seek && duration > 0);
             u.set_can_download(can_download);
             u.set_playing(playing);
