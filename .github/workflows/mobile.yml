@@ -72,7 +72,7 @@ jobs:
           fi
           unset KEYSTORE_BASE64
           python3 packaging/build_android.py --arch '${{ matrix.arch }}'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: auvemir-android-${{ matrix.arch }}
           path: |
@@ -134,7 +134,7 @@ jobs:
           if [[ -n "${AUVEMIR_IOS_CERT_BASE64:-}${AUVEMIR_IOS_CERT_PASSWORD:-}${AUVEMIR_IOS_SIGN_IDENTITY:-}${AUVEMIR_IOS_PROFILE_BASE64:-}" ]]; then
             python3 packaging/apple_signing.py ios dist/Auvemir-ios-unsigned.ipa dist/Auvemir-ios-signed.ipa
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: auvemir-ios-unsigned
