@@ -95,6 +95,9 @@ def main():
         if path.exists():shutil.rmtree(path)
         path.mkdir()
     env=os.environ.copy();env["PATH"]=str(java)+os.pathsep+env["PATH"]
+    # Keep signing credentials out of compiler and dependency build scripts.
+    for name in ("AUVEMIR_ANDROID_KEYSTORE", "AUVEMIR_ANDROID_KEYSTORE_PASSWORD", "AUVEMIR_ANDROID_KEY_ALIAS"):
+        env.pop(name, None)
     aar=work/"rustls-verifier.aar";kotlin=work/"kotlin-stdlib.jar"
     download("https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/0.2.0/rustls-platform-verifier-0.2.0.aar",aar,"aa021794230fbc2f0be355999e2cf67398dd563de066a2e17001ffbd0b69101b")
     download("https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar",kotlin,"6558a3d233da56a20934b32159f9db5f86ed5816ef098f78a2c223dc6abb79dd")
@@ -130,17 +133,18 @@ def main():
     configured=os.environ.get("AUVEMIR_ANDROID_KEYSTORE")
     keystore=Path(configured) if configured else ROOT/"target/android-development.keystore"
     alias=os.environ.get("AUVEMIR_ANDROID_KEY_ALIAS","auvemir")
+    signing_env=env.copy()
+    signing_env["AUVEMIR_ANDROID_KEYSTORE_PASSWORD"]=os.environ.get("AUVEMIR_ANDROID_KEYSTORE_PASSWORD","") if configured else "android"
     if not configured:
-        env["AUVEMIR_ANDROID_KEYSTORE_PASSWORD"]="android"
         if not keystore.is_file():
             run([java/"keytool","-genkeypair","-keystore",keystore,"-alias",alias,"-keyalg","RSA","-keysize","3072","-validity","3650","-dname","CN=Auvemir Development","-storepass","android","-keypass","android"],env)
         keystore.chmod(0o600)
-    elif not env.get("AUVEMIR_ANDROID_KEYSTORE_PASSWORD"):
+    elif not signing_env.get("AUVEMIR_ANDROID_KEYSTORE_PASSWORD"):
         raise RuntimeError("Set AUVEMIR_ANDROID_KEYSTORE_PASSWORD for the supplied keystore")
     dist=ROOT/"dist";dist.mkdir(exist_ok=True)
     label="release" if configured else "development"
     output=dist/f"Auvemir-android-{args.arch}-{label}.apk"
-    run([tools/"apksigner","sign","--ks",keystore,"--ks-key-alias",alias,"--ks-pass","env:AUVEMIR_ANDROID_KEYSTORE_PASSWORD","--out",output,aligned],env)
+    run([tools/"apksigner","sign","--ks",keystore,"--ks-key-alias",alias,"--ks-pass","env:AUVEMIR_ANDROID_KEYSTORE_PASSWORD","--out",output,aligned],signing_env)
     run([tools/"apksigner","verify","--verbose",output],env)
     run([tools/"zipalign","-c",*align_args,output],env)
     with output.open('rb') as source:digest=hashlib.file_digest(source,'sha256').hexdigest()

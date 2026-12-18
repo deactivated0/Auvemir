@@ -9,6 +9,14 @@ on:
         required: false
       AUVEMIR_ANDROID_KEY_ALIAS:
         required: false
+      AUVEMIR_IOS_CERT_BASE64:
+        required: false
+      AUVEMIR_IOS_CERT_PASSWORD:
+        required: false
+      AUVEMIR_IOS_SIGN_IDENTITY:
+        required: false
+      AUVEMIR_IOS_PROFILE_BASE64:
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -62,6 +70,7 @@ jobs:
             trap 'rm -f "$AUVEMIR_ANDROID_KEYSTORE"' EXIT
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$AUVEMIR_ANDROID_KEYSTORE"
           fi
+          unset KEYSTORE_BASE64
           python3 packaging/build_android.py --arch '${{ matrix.arch }}'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -115,6 +124,16 @@ jobs:
           PY
           # The device IPA is intentionally unsigned; verify the ad hoc simulator bundle.
           codesign --verify --deep --strict dist/ios-simulator/Payload/Auvemir.app
+      - name: Sign iOS distribution package when configured
+        env:
+          AUVEMIR_IOS_CERT_BASE64: ${{ secrets.AUVEMIR_IOS_CERT_BASE64 }}
+          AUVEMIR_IOS_CERT_PASSWORD: ${{ secrets.AUVEMIR_IOS_CERT_PASSWORD }}
+          AUVEMIR_IOS_SIGN_IDENTITY: ${{ secrets.AUVEMIR_IOS_SIGN_IDENTITY }}
+          AUVEMIR_IOS_PROFILE_BASE64: ${{ secrets.AUVEMIR_IOS_PROFILE_BASE64 }}
+        run: |
+          if [[ -n "${AUVEMIR_IOS_CERT_BASE64:-}${AUVEMIR_IOS_CERT_PASSWORD:-}${AUVEMIR_IOS_SIGN_IDENTITY:-}${AUVEMIR_IOS_PROFILE_BASE64:-}" ]]; then
+            python3 packaging/apple_signing.py ios dist/Auvemir-ios-unsigned.ipa dist/Auvemir-ios-signed.ipa
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:

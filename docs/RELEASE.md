@@ -34,3 +34,38 @@ then be opened from Online. Disconnect removes the local credential. Google
 may require OAuth consent verification for distribution to other users. Private
 and protected audio is not made playable by the Data API. Mobile authorization
 requires the platform Google SDK and is not implemented.
+
+## Optional distribution signing
+
+Signing is disabled until the corresponding repository secrets are configured.
+Partial configuration fails the release job. Supply secrets through GitHub
+Actions settings or a protected release environment. Never commit certificates,
+profiles or passwords.
+
+| Platform | Required secrets |
+|---|---|
+| Windows | `AUVEMIR_WINDOWS_CERT_BASE64`, `AUVEMIR_WINDOWS_CERT_PASSWORD` |
+| macOS | `AUVEMIR_MAC_CERT_BASE64`, `AUVEMIR_MAC_CERT_PASSWORD`, `AUVEMIR_MAC_SIGN_IDENTITY`, `AUVEMIR_APPLE_ID`, `AUVEMIR_APPLE_TEAM_ID`, `AUVEMIR_APPLE_APP_PASSWORD` |
+| iOS | `AUVEMIR_IOS_CERT_BASE64`, `AUVEMIR_IOS_CERT_PASSWORD`, `AUVEMIR_IOS_SIGN_IDENTITY`, `AUVEMIR_IOS_PROFILE_BASE64` |
+
+Windows requires a trusted code signing PFX with its private key. The workflow
+signs and verifies the executable and installer using the Windows SDK and a
+SHA256 timestamp. Hardware backed certificates need a separate compatible
+signing environment.
+
+For macOS, use a Developer ID Application certificate exported as a password
+protected P12. Set the identity to its full certificate name. Use an Apple
+app-specific password for notarization. The app and disk image are submitted
+for notarization, checked for acceptance and stapled. The ZIP contains the
+stapled app.
+
+For iOS, use a distribution P12 and a matching distribution provisioning profile
+for the app bundle identifier. The workflow rejects expired, mismatched and
+development profiles. It emits `Auvemir-ios-signed.ipa` alongside the unsigned
+package. Installation remains subject to the profile's distribution method and
+device eligibility. Nested code requires additional signing and is rejected.
+
+Without secrets, Windows and iOS packages remain unsigned and macOS uses an ad
+hoc signature. The Android development fallback and production keystore settings
+are described above. Verify actual signatures and installation on the target
+devices before distributing signed packages.

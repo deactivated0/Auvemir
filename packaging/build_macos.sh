@@ -18,6 +18,12 @@ for auvemir_size in 16 32 128 256 512; do
   sips -z "$auvemir_size" "$auvemir_size" packaging/icons/auvemir.png --out "$auvemir_icons/icon_${auvemir_size}x${auvemir_size}.png" >/dev/null
 done
 iconutil -c icns "$auvemir_icons" -o dist/Auvemir.app/Contents/Resources/Auvemir.icns
-codesign --force --deep --sign - dist/Auvemir.app
-hdiutil create -volname Auvemir -srcfolder dist/Auvemir.app -ov -format UDZO "dist/Auvemir-${auvemir_version}-macos-${auvemir_arch}.dmg"
-ditto -c -k --sequesterRsrc --keepParent dist/Auvemir.app "dist/Auvemir-${auvemir_version}-macos-${auvemir_arch}.zip"
+auvemir_dmg="dist/Auvemir-${auvemir_version}-macos-${auvemir_arch}.dmg"
+auvemir_zip="dist/Auvemir-${auvemir_version}-macos-${auvemir_arch}.zip"
+if [[ -n "${AUVEMIR_MAC_CERT_BASE64:-}${AUVEMIR_MAC_CERT_PASSWORD:-}${AUVEMIR_MAC_SIGN_IDENTITY:-}${AUVEMIR_APPLE_ID:-}${AUVEMIR_APPLE_TEAM_ID:-}${AUVEMIR_APPLE_APP_PASSWORD:-}" ]]; then
+  python3 packaging/apple_signing.py macos dist/Auvemir.app "$auvemir_dmg" "$auvemir_zip"
+else
+  codesign --force --deep --sign - dist/Auvemir.app
+  hdiutil create -volname Auvemir -srcfolder dist/Auvemir.app -ov -format UDZO "$auvemir_dmg"
+  ditto -c -k --sequesterRsrc --keepParent dist/Auvemir.app "$auvemir_zip"
+fi
