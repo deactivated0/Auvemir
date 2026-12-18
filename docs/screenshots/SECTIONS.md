@@ -1,4 +1,4 @@
-# Auvemir 0.2.0 screenshot gallery
+# Auvemir 0.7.1 screenshot gallery
 
 Captured from the running native Slint desktop app with the reproducible generated demo library. These images include the full set of destinations, grouped settings, and all eight palettes.
 
