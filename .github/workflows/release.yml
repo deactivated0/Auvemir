@@ -81,9 +81,19 @@ jobs:
           cp docs/linux-build-results.json dist/validation/packages.json
       - name: macOS packages
         if: runner.os == 'macOS'
+        env:
+          AUVEMIR_MAC_CERT_BASE64: ${{ secrets.AUVEMIR_MAC_CERT_BASE64 }}
+          AUVEMIR_MAC_CERT_PASSWORD: ${{ secrets.AUVEMIR_MAC_CERT_PASSWORD }}
+          AUVEMIR_MAC_SIGN_IDENTITY: ${{ secrets.AUVEMIR_MAC_SIGN_IDENTITY }}
+          AUVEMIR_APPLE_ID: ${{ secrets.AUVEMIR_APPLE_ID }}
+          AUVEMIR_APPLE_TEAM_ID: ${{ secrets.AUVEMIR_APPLE_TEAM_ID }}
+          AUVEMIR_APPLE_APP_PASSWORD: ${{ secrets.AUVEMIR_APPLE_APP_PASSWORD }}
         run: bash packaging/build_macos.sh
       - name: Windows packages
         if: runner.os == 'Windows'
+        env:
+          AUVEMIR_WINDOWS_CERT_BASE64: ${{ secrets.AUVEMIR_WINDOWS_CERT_BASE64 }}
+          AUVEMIR_WINDOWS_CERT_PASSWORD: ${{ secrets.AUVEMIR_WINDOWS_CERT_PASSWORD }}
         shell: pwsh
         run: |
           python packaging/build_windows.py --makensis 'C:\Program Files (x86)\NSIS\makensis.exe'

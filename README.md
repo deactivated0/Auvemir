@@ -8,7 +8,7 @@ A native **Rust and Slint audio player** for your local music library, personal 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Rust 1.99](https://img.shields.io/badge/Rust-1.99-orange)](Cargo.toml)
 [![Slint 1.18.1](https://img.shields.io/badge/Slint-1.18.1-green)](crates/desktop/Cargo.toml)
-![Version 0.7.0](https://img.shields.io/badge/version-0.7.0-brightgreen)
+![Version 0.7.1](https://img.shields.io/badge/version-0.7.1-brightgreen)
 
 ![Auvemir home with a personal library, an original matte vinyl play button, rounded controls and AMOLED black](https://github.com/deactivated0/Auvemir/releases/latest/download/desktop-home.png)
 

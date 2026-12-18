@@ -17,3 +17,23 @@ Current verification and remaining release work are recorded in [TRANSFORMATION.
 Linux packages built on Ubuntu 24.04 require glibc 2.39+. AppImage scripts bundle selected replaceable native libraries, excluding glibc, graphics drivers and session services. Flatpak targets the Freedesktop runtime and reuses a hash-verified native executable.
 
 Desktop/mobile implementation and compilation do not establish physical-device readiness. Development APKs are not production identities. iOS installation requires an appropriate Apple signing identity and provisioning profile. No private keys, account secrets or profiles are included.
+
+## Physical validation
+
+For each supported device and OS version, record the build version, architecture,
+result and any reproducible failure. Keep account details and device identifiers
+out of public reports.
+
+- Install and launch the matching package, then confirm upgrade behavior with
+  the intended signing identity.
+- Play, pause, seek and resume local and authorized remote audio. Disconnect and
+  reconnect the output, then check position and paused state.
+- Test microphone permission denial, recording, pause, resume and export.
+- Check media keys, Bluetooth routes, interruptions and background behavior.
+- On mobile, switch between metered and unmetered networks during a download
+  and confirm the configured policy and resume behavior.
+- Verify secure storage, file pickers, accessibility and reduced motion.
+- Exercise AirPlay and CarPlay on compatible Apple hardware when available.
+
+Android instrumentation and the iOS simulator tests cover only their available
+virtual environments. They do not establish physical hardware certification.

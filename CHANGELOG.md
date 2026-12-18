@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+- Replace the Linux media control adapter with a bounded D-Bus service using the current zbus major version.
+- Add opt-in Windows Authenticode, macOS notarization and iOS distribution signing.
+- Add signing configuration tests and a private-session MPRIS integration test.
+
+Signing requires owner-provided credentials. Remaining upstream dependency maintenance warnings and physical-device validation are documented in the release guide.
+
 ## 0.7.0
 
 - Add a persistent download queue with pause, resume, removal and configurable storage limits.
