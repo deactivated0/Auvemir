@@ -1,5 +1,5 @@
 """Isolated authenticated X server and app data for development tests only."""
-import contextlib, hashlib, os, secrets, socket, subprocess, tempfile, time
+import contextlib, hashlib, os, secrets, subprocess, tempfile, time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -17,20 +17,29 @@ def display():
         auth=Path(directory)/"Xauthority";auth.touch()
         number=97;address=f"127.0.0.1:{number}"
         subprocess.run(["xauth","-f",str(auth),"add",address,".",secrets.token_hex(16)],check=True,stdout=subprocess.DEVNULL)
-        server=subprocess.Popen(["Xvfb",f":{number}","-screen","0","2560x1800x24","-auth",str(auth),"-listen","tcp","-nolisten","unix"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-        try:
-            def ready():
-                if server.poll() is not None: raise RuntimeError(server.stderr.read().decode())
-                try:
-                    with socket.create_connection(("127.0.0.1",6000+number),timeout=.2): return True
-                except OSError: return False
-            wait_for(ready)
-            env=os.environ.copy();env.update(DISPLAY=address,XAUTHORITY=str(auth),SLINT_BACKEND="winit-software",SLINT_SCALE_FACTOR="1")
-            yield env
-        finally:
-            server.terminate()
-            try: server.wait(timeout=3)
-            except subprocess.TimeoutExpired: server.kill();server.wait()
+        env=os.environ.copy();env.update(DISPLAY=address,XAUTHORITY=str(auth),SLINT_BACKEND="winit-software",SLINT_SCALE_FACTOR="1")
+        # Keep the server alive between short-lived windows. An unread stderr
+        # pipe can also block Xvfb after repeated keyboard map diagnostics.
+        with (Path(directory)/"xvfb.log").open("w+") as log:
+            server=subprocess.Popen(["Xvfb",f":{number}","-screen","0","2560x1800x24","-auth",str(auth),"-listen","tcp","-nolisten","unix","-noreset"],stdout=subprocess.DEVNULL,stderr=log)
+            try:
+                def ready():
+                    if server.poll() is not None:
+                        log.seek(0)
+                        raise RuntimeError("Xvfb exited: "+log.read())
+                    try:
+                        result=subprocess.run(["xdotool","getdisplaygeometry"],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=2)
+                        return result.returncode==0
+                    except subprocess.TimeoutExpired: return False
+                try: wait_for(ready)
+                except AssertionError as error:
+                    log.seek(0)
+                    raise RuntimeError("Xvfb did not accept authenticated connections: "+log.read()) from error
+                yield env
+            finally:
+                if server.poll() is None: server.terminate()
+                try: server.wait(timeout=3)
+                except subprocess.TimeoutExpired: server.kill();server.wait()
 
 def profile_environment(environment, profile, reduced=True):
     profile=Path(profile);profile.mkdir(parents=True,exist_ok=True)
