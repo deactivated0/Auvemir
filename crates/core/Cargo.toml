@@ -28,7 +28,7 @@ sha2 = "0.11"
 base64 = "0.23"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 tokio-rustls = "0.26"
-mdns-sd = "0.17"
+mdns-sd = "0.23"
 mp4ameta = { path = "../../third_party/mp4ameta" }
 
 [dev-dependencies]
